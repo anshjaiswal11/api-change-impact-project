@@ -1,6 +1,20 @@
 # API Change Impact
 
-**Project status on 16 December 2026: early Pilot, the second stage in the strategy PDF.** The backend and GitHub workflow are live. Devfolio has one verified authenticated account observation on the selected customer route. CodeRev is still waiting for its first one. We have shipped part of the PDF’s MVP scope early, and the pilot’s adoption and willingness-to-pay targets remain open.
+**Product roadmap status on 16 December 2026 is early Pilot, the second stage in the strategy PDF.** The existing backend and GitHub workflow are live. At the last pilot verification, Devfolio had one authenticated account observation on the selected customer route and CodeRev had yet to receive its first one. Pilot adoption and willingness-to-pay targets remain open.
+
+## Phase 1 backend upgrade
+
+The repository now includes a versioned contract analysis engine and report history. Phase 1 is an engineering milestone within the existing Pilot stage of the PDF.
+
+| Capability | What Phase 1 adds |
+| --- | --- |
+| Evidence intelligence | Separates response-field exposure, explicit dependency confirmation, unknown dependency, and missing in-window observation. Records the last relevant timestamps and confirmation sources. |
+| Contract analysis | Normalizes structured oasdiff findings for request and response schemas, endpoints, methods, statuses, and media types. Labels potentially breaking changes separately from additive changes. |
+| Confidence and coverage | Shows data freshness, repeated observations, evidence sources, and the number of accounts covered. Missing telemetry leaves the safety assessment undetermined. |
+| Report history | Stores an immutable report and consumer snapshots. Report IDs support pagination, retrieval, and comparison of findings and affected accounts. |
+| Operations | Adds forward migrations, SQLite and PostgreSQL testing, database-managed credential rotation, operator-controlled evidence retention, and bounded analysis requests. |
+
+Existing collectors and customer GitHub comments continue to use v1. The Phase 1 analyzer is available through the v2 API after deployment. Pilot traffic and release outcomes still need separate validation. [Phase 1 architecture and rollout](docs/phase-1.md)
 
 ## What this project does
 
@@ -34,7 +48,7 @@ The broader product in the strategy PDF also covers customer-level API health an
 | Onboarding | The operator issues separate ingest and report keys. The kit installs the FastAPI collector and helps configure the customer’s GitHub repository through a setup PR. New service credentials are stored as digests and can be revoked. |
 | Pilot monitoring | Each pilot has an hourly GitHub check that waits for authenticated route evidence, reruns the report, and verifies the updated comment. The Devfolio check completed and stopped. CodeRev remains active, with a device-side follow-up for notification. |
 
-The analyzer currently covers explicit successful JSON object response fields, including nested object fields. Endpoint removals, request schema changes, array items, composed-schema branches, and other response media types are outside this version’s coverage. Reports are advisory. Release reviewers decide what action to take.
+The existing GitHub comment covers explicit successful JSON object response fields, including nested object fields. The v2 API also reports endpoint and method changes, request schema changes, array items, composed schemas, and other response media types within the documented oasdiff scope. Reports are advisory. Release reviewers decide what action to take.
 
 ### How a new API gets connected
 

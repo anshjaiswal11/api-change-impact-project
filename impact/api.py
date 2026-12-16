@@ -1,28 +1,81 @@
 import hashlib
 import json
+import logging
 import os
 import re
 import secrets
 import shutil
+import sqlite3
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Annotated
+from uuid import UUID
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+import psycopg
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import TypeAdapter
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from .contract_diff import ContractDiff, DiffUnavailable, InvalidSpec
+from .historical_reports import AnalysisLimit, compare_reports, create_report
 from .models import (
-    CredentialRegistration, EvidenceBatch, ImpactReport, IngestionResult, OpaqueId, ReportRequest, ResponseObservation,
+    ConsumerEvidencePage, ContentDigest, CredentialRegistration, EvidenceBatch, HistoricalImpactReport,
+    ImpactReport, IngestionResult, IsoTimestamp, OpaqueId, ReportAnalysisRequest, ReportComparison, ReportPage,
+    ReportRequest, ResponseObservation,
 )
 from .reports import build_report
-from .store import CredentialConflict, EventIdConflict, EvidenceStore
+from .store import CredentialConflict, EventIdConflict, EvidenceExpired, EvidenceStore, ReportNotFound
 
 
 _GENERATED_TOKEN = re.compile(rb"[A-Za-z0-9_-]{43}")
+_MAX_BODY_BYTES = 4 * 1024 * 1024
+_LOG = logging.getLogger(__name__)
+
+
+class RequestBodyLimit:
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if (scope["type"] != "http" or scope["method"] not in ("POST", "PUT", "PATCH")
+                or not scope["path"].startswith(("/v1/", "/v2/"))):
+            await self.app(scope, receive, send)
+            return
+        declared = dict(scope["headers"]).get(b"content-length")
+        if declared is not None and (not declared.isdigit() or len(declared) > 20):
+            await JSONResponse({"detail": "Invalid Content-Length."}, status_code=400)(scope, receive, send)
+            return
+        too_large = JSONResponse({"detail": "Request body exceeds 4 MiB."}, status_code=413)
+        if declared is not None and int(declared) > _MAX_BODY_BYTES:
+            await too_large(scope, receive, send)
+            return
+        body = bytearray()
+        while True:
+            message = await receive()
+            if message["type"] == "http.disconnect":
+                return
+            chunk = message.get("body", b"")
+            if len(body) + len(chunk) > _MAX_BODY_BYTES:
+                await too_large(scope, receive, send)
+                return
+            body.extend(chunk)
+            if not message.get("more_body"):
+                break
+
+        pending = True
+
+        async def replay():
+            nonlocal pending
+            if not pending:
+                return await receive()
+            pending = False
+            return {"type": "http.request", "body": bytes(body), "more_body": False}
+
+        await self.app(scope, replay, send)
 
 
 def _valid_token(token: str) -> bool:
@@ -53,6 +106,7 @@ def create_app(
     if not _valid_token(token):
         raise RuntimeError("Set API_IMPACT_TOKEN to at least 16 visible ASCII characters.")
     operator_token = token.encode()
+    operator_digest = hashlib.sha256(operator_token).digest()
     collector_tokens = _service_tokens("API_IMPACT_INGEST_TOKENS", token)
     report_tokens = _service_tokens("API_IMPACT_REPORT_TOKENS", token)
     if set(collector_tokens.values()) & set(report_tokens.values()):
@@ -71,15 +125,19 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        store.initialize()
+        try:
+            store.initialize()
+        except (sqlite3.Error, psycopg.Error):
+            raise RuntimeError("Could not initialize the impact database.") from None
         yield
 
     app = FastAPI(
         title="API Change Impact",
-        version="0.3.0",
+        version="0.4.0",
         description="Join OpenAPI response changes with customer integration evidence.",
         lifespan=lifespan,
     )
+    app.add_middleware(RequestBodyLimit)
 
     bearer = HTTPBearer(auto_error=False)
     Credentials = Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]
@@ -90,21 +148,24 @@ def create_app(
         )
 
     def require_operator(credentials: Credentials) -> None:
-        if credentials is None or not secrets.compare_digest(credentials.credentials.encode(), operator_token):
+        if credentials is None or not secrets.compare_digest(
+            hashlib.sha256(credentials.credentials.encode()).digest(), operator_digest,
+        ):
             raise unauthorized()
 
     def matches_service_token(service_id: str, purpose: str, supplied: bytes, configured: bytes | None) -> bool:
+        supplied_digest = hashlib.sha256(supplied)
         if configured is not None:
-            return secrets.compare_digest(supplied, configured)
+            return secrets.compare_digest(supplied_digest.digest(), hashlib.sha256(configured).digest())
         return bool(_GENERATED_TOKEN.fullmatch(supplied)) and store.matches_service_credential(
-            service_id, purpose, hashlib.sha256(supplied).hexdigest(),
+            service_id, purpose, supplied_digest.hexdigest(),
         )
 
     def authorize_report(service_id: OpaqueId, credentials: Credentials) -> None:
         if credentials is None:
             raise unauthorized()
         supplied = credentials.credentials.encode()
-        if secrets.compare_digest(supplied, operator_token):
+        if secrets.compare_digest(hashlib.sha256(supplied).digest(), operator_digest):
             return
         if not matches_service_token(service_id, "report", supplied, report_tokens.get(service_id)):
             raise unauthorized()
@@ -113,7 +174,7 @@ def create_app(
         if credentials is None:
             raise unauthorized()
         supplied = credentials.credentials.encode()
-        if secrets.compare_digest(supplied, operator_token):
+        if secrets.compare_digest(hashlib.sha256(supplied).digest(), operator_digest):
             return True
         if not matches_service_token(service_id, "ingest", supplied, collector_tokens.get(service_id)):
             raise unauthorized()
@@ -129,17 +190,33 @@ def create_app(
             ]},
         )
 
+    @app.exception_handler(ReportNotFound)
+    async def missing_report(request: Request, exc: ReportNotFound) -> JSONResponse:
+        return JSONResponse({"detail": "Report, finding, or page cursor not found."}, status_code=404)
+
+    @app.exception_handler(sqlite3.Error)
+    @app.exception_handler(psycopg.Error)
+    async def database_error(request: Request, exc: Exception) -> JSONResponse:
+        _LOG.error("Impact database operation failed (%s).", type(exc).__name__)
+        return JSONResponse(
+            {"detail": "The impact database is temporarily unavailable."}, status_code=503,
+            headers={"Retry-After": "5"},
+        )
+
     @app.get("/healthz")
     def health() -> dict[str, str]:
         return {"status": "ok"}
 
-    @app.put("/v1/services/{service_id}/credentials", dependencies=[Depends(require_operator)])
-    def register_service(service_id: OpaqueId, request: CredentialRegistration) -> dict[str, bool]:
+    def validate_credentials(service_id: str, request: CredentialRegistration) -> None:
         digests = {request.ingest_sha256, request.report_sha256}
         if len(digests) != 2 or digests & environment_digests:
             raise HTTPException(status_code=409, detail="Use two new, distinct service credentials.")
         if service_id in collector_tokens or service_id in report_tokens:
             raise HTTPException(status_code=409, detail="The service ID is reserved by existing credentials.")
+
+    @app.put("/v1/services/{service_id}/credentials", dependencies=[Depends(require_operator)])
+    def register_service(service_id: OpaqueId, request: CredentialRegistration) -> dict[str, bool]:
+        validate_credentials(service_id, request)
         try:
             return {"created": store.register_credentials(service_id, request.ingest_sha256, request.report_sha256)}
         except CredentialConflict:
@@ -157,7 +234,7 @@ def create_app(
             raise HTTPException(status_code=403, detail="Collector tokens can submit only response observations.")
         try:
             inserted = store.save(service_id, batch.events)
-        except EventIdConflict as exc:
+        except (EventIdConflict, EvidenceExpired) as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from None
         return IngestionResult(inserted=inserted, duplicates=len(batch.events) - inserted)
 
@@ -168,6 +245,54 @@ def create_app(
         except InvalidSpec as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from None
         except DiffUnavailable as exc:
-            raise HTTPException(status_code=503, detail=str(exc)) from None
+            raise HTTPException(status_code=503, detail=str(exc), headers={"Retry-After": "5"}) from None
+
+    @app.post("/v2/services/{service_id}/impact-reports", status_code=201, dependencies=[Depends(authorize_report)])
+    def analyze_and_save(service_id: OpaqueId, request: ReportAnalysisRequest) -> HistoricalImpactReport:
+        try:
+            return create_report(service_id, request, store, contract_diff)
+        except (InvalidSpec, AnalysisLimit) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from None
+        except DiffUnavailable as exc:
+            raise HTTPException(status_code=503, detail=str(exc), headers={"Retry-After": "5"}) from None
+
+    @app.get("/v2/services/{service_id}/impact-reports", dependencies=[Depends(authorize_report)])
+    def report_history(
+        service_id: OpaqueId, limit: Annotated[int, Query(ge=1, le=100)] = 25, before: UUID | None = None,
+    ) -> ReportPage:
+        return store.list_reports(service_id, limit, before)
+
+    @app.get("/v2/services/{service_id}/impact-reports/compare", dependencies=[Depends(authorize_report)])
+    def compare_history(service_id: OpaqueId, previous: UUID, current: UUID) -> ReportComparison:
+        return compare_reports(store.get_report(service_id, previous), store.get_report(service_id, current), store)
+
+    @app.get("/v2/services/{service_id}/impact-reports/{report_id}", dependencies=[Depends(authorize_report)])
+    def get_report(service_id: OpaqueId, report_id: UUID) -> HistoricalImpactReport:
+        return store.get_report(service_id, report_id)
+
+    @app.get(
+        "/v2/services/{service_id}/impact-reports/{report_id}/findings/{change_id}/consumers",
+        dependencies=[Depends(authorize_report)],
+    )
+    def get_consumers(
+        service_id: OpaqueId, report_id: UUID, change_id: ContentDigest,
+        limit: Annotated[int, Query(ge=1, le=100)] = 25, after: OpaqueId | None = None,
+    ) -> ConsumerEvidencePage:
+        return store.list_report_consumers(service_id, report_id, change_id, limit, after)
+
+    @app.post("/v2/services/{service_id}/credentials/rotate", dependencies=[Depends(require_operator)])
+    def rotate_credentials(service_id: OpaqueId, request: CredentialRegistration) -> dict[str, bool]:
+        validate_credentials(service_id, request)
+        try:
+            return {"rotated": store.rotate_credentials(service_id, request.ingest_sha256, request.report_sha256)}
+        except CredentialConflict:
+            raise HTTPException(status_code=409, detail="Use two new credentials for an enrolled service.") from None
+
+    @app.delete("/v2/services/{service_id}/evidence", dependencies=[Depends(require_operator)])
+    def expire_evidence(service_id: OpaqueId, before: IsoTimestamp) -> dict[str, int | str]:
+        if before > datetime.now(timezone.utc):
+            raise HTTPException(status_code=422, detail="The retention cutoff cannot be in the future.")
+        deleted, cutoff = store.expire_evidence(service_id, before)
+        return {"deleted": deleted, "retained_since": cutoff}
 
     return app
