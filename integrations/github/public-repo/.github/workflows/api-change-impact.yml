@@ -14,6 +14,10 @@ on:
         description: Save a v2 report on staging and publish the staging comment
         type: boolean
         default: false
+      field_level:
+        description: Enable Phase 2 field evidence on a compatible staging backend
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -50,6 +54,8 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           API_IMPACT_REPORT_MODE: staging-v2
+          API_IMPACT_FIELD_LEVEL: ${{ inputs.field_level }}
+          API_IMPACT_REPORT_ENVIRONMENT: ${{ vars.API_IMPACT_REPORT_ENVIRONMENT }}
           API_IMPACT_REPORT_TOKEN: ${{ secrets.API_IMPACT_STAGING_REPORT_TOKEN }}
           API_IMPACT_URL: ${{ vars.API_IMPACT_STAGING_URL }}
         run: python3 -I integrations/github/pr_impact.py

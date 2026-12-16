@@ -1,8 +1,9 @@
+import re
 from datetime import datetime, timezone
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import AfterValidator, AwareDatetime, BaseModel, BeforeValidator, ConfigDict, Field, JsonValue
+from pydantic import AfterValidator, AwareDatetime, BaseModel, BeforeValidator, ConfigDict, Field, JsonValue, model_validator
 
 
 OpaqueId = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")]
@@ -82,6 +83,88 @@ class EvidenceBatch(StrictModel):
     events: list[Evidence] = Field(min_length=1, max_length=500)
 
 
+Environment = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_-]{0,31}$")]
+Direction = Literal["request", "response"]
+IdentityKind = Literal["application_account", "pseudonymous", "legacy"]
+ObservationSource = Literal["fastapi", "express", "application", "legacy"]
+_BLOCKED_SEGMENTS = {
+    "authorization", "authentication", "proxyauthorization", "cookie", "setcookie", "password", "passwd",
+    "passphrase", "secret", "clientsecret", "privatekey", "apikey", "token", "accesstoken", "refreshtoken", "idtoken",
+    "credentials", "credential", "sessiontoken",
+}
+
+
+def approve_pointer(pointer: str) -> str:
+    for item in pointer[1:].split("/"):
+        segment = item.replace("~1", "/").replace("~0", "~")
+        if re.sub(r"[^a-z0-9]", "", segment.lower()) in _BLOCKED_SEGMENTS:
+            raise ValueError("A configured field points to credential material.")
+    return pointer
+
+
+class ObservedField(StrictModel):
+    path: JsonPointer
+    array_positions: list[Annotated[int, Field(strict=True, ge=0, le=63)]] = Field(default_factory=list, max_length=32)
+
+    @model_validator(mode="after")
+    def check_arrays(self):
+        approve_pointer(self.path)
+        parts = self.path[1:].split("/")
+        positions = set(self.array_positions)
+        if len(parts) > 64 or len(positions) != len(self.array_positions) or any(
+            index >= len(parts) or re.fullmatch(r"(?:0|[1-9][0-9]{0,8}|\*)", parts[index]) is None
+            for index in positions
+        ) or any(part == "*" and index not in positions for index, part in enumerate(parts)):
+            raise ValueError("Array positions must refer to numeric or wildcard segments.")
+        return self
+
+    @property
+    def schema_path(self) -> str:
+        parts = self.path[1:].split("/")
+        for index in self.array_positions:
+            parts[index] = "*"
+        return "/" + "/".join(parts)
+
+
+class ScopedEvidence(Event):
+    observed_at: IsoTimestamp
+    environment: Environment
+    identity_kind: Literal["application_account", "pseudonymous"]
+
+    @model_validator(mode="after")
+    def reserve_legacy(self):
+        if self.environment == "legacy":
+            raise ValueError("The legacy environment is reserved for v1 evidence.")
+        return self
+
+
+class InteractionObservation(ScopedEvidence):
+    kind: Literal["interaction_seen"]
+    source: Literal["fastapi", "express", "application"]
+    request_fields: list[ObservedField] | None = Field(default=None, max_length=256)
+    response_fields: list[ObservedField] | None = Field(default=None, max_length=256)
+
+    @model_validator(mode="after")
+    def require_capture(self):
+        if self.request_fields is None and self.response_fields is None:
+            raise ValueError("An interaction must capture at least one side.")
+        return self
+
+
+class ScopedConfirmation(ScopedEvidence):
+    kind: Literal["field_dependency_confirmed"]
+    direction: Direction
+    field: ObservedField
+    source: ConfirmationSource
+
+
+FieldEvidenceEvent = Annotated[InteractionObservation | ScopedConfirmation, Field(discriminator="kind")]
+
+
+class InteractionBatch(StrictModel):
+    events: list[FieldEvidenceEvent] = Field(min_length=1, max_length=500)
+
+
 class IngestionResult(StrictModel):
     inserted: int
     duplicates: int
@@ -135,7 +218,7 @@ class V2Model(StrictModel):
 
 ContentDigest = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
 GitSHA = Annotated[str, Field(pattern=r"^(?:[a-f0-9]{40}|[a-f0-9]{64})$")]
-EvidenceClassification = Literal["confirmed_dependency", "observed_in_response", "unknown", "not_observed"]
+EvidenceClassification = Literal["confirmed_dependency", "observed_in_response", "observed_in_request", "unknown", "not_observed"]
 Freshness = Literal["fresh", "stale", "missing"]
 
 
@@ -148,6 +231,8 @@ class ReportAnalysisRequest(ReportRequest):
     candidate_version: str | None = Field(default=None, min_length=1, max_length=128)
     baseline_git_sha: GitSHA | None = None
     candidate_git_sha: GitSHA | None = None
+    field_level: bool = False
+    environment: Environment | None = None
 
 
 class NormalizedChange(V2Model):
@@ -185,6 +270,7 @@ class ConsumerEvidenceSnapshot(V2Model):
     confirmation_freshness: Freshness
     responses_in_window: int
     field_observations_in_window: int
+    field_evidence: "FieldEvidenceDetail | None" = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class EvidenceCoverage(V2Model):
@@ -204,8 +290,8 @@ class EvidenceCoverage(V2Model):
 
 class EvidenceConfidence(V2Model):
     assessment: Literal["confirmed_for_some", "exposure_only", "insufficient_telemetry"]
-    telemetry_scope: Literal["response_field", "response", "endpoint_only"]
-    evidence_sources: list[Literal["response_observation", "dependency_confirmation"]]
+    telemetry_scope: Literal["request_field", "response_field", "response", "endpoint_only"]
+    evidence_sources: list[Literal["request_observation", "response_observation", "dependency_confirmation"]]
     freshness_days: int
     consumers_with_fresh_field_evidence: int
     consumers_with_stale_evidence: int
@@ -220,6 +306,7 @@ class ReportFinding(V2Model):
     change: NormalizedChange
     coverage: EvidenceCoverage
     confidence: EvidenceConfidence
+    field_evidence: "FindingFieldEvidence | None" = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class ReportMetadata(V2Model):
@@ -241,6 +328,7 @@ class ReportMetadata(V2Model):
     last_successful_ingestion_at: Timestamp | None
     finding_count: int
     safety_assessment: Literal["undetermined"] = "undetermined"
+    environment: Environment | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class HistoricalImpactReport(ReportMetadata):
@@ -257,7 +345,7 @@ class ConsumerEvidencePage(V2Model):
     next_consumer_id: OpaqueId | None
 
 
-AffectedClassification = Literal["confirmed_dependency", "observed_in_response"]
+AffectedClassification = Literal["confirmed_dependency", "observed_in_response", "observed_in_request"]
 
 
 class ConsumerImpactDelta(V2Model):
@@ -278,3 +366,96 @@ class ReportComparison(V2Model):
     introduced: list[ContentDigest]
     resolved: list[ContentDigest]
     changed: list[FindingDelta]
+
+
+class EvidenceScore(V2Model):
+    score: int
+    strength: Literal["none", "limited", "moderate", "strong"]
+    factors: dict[str, int]
+    observation_sources: list[ObservationSource]
+    identity_kinds: list[IdentityKind]
+    captured_interactions: int
+    endpoint_interactions: int
+
+
+class FieldEvidenceDetail(V2Model):
+    direction: Direction
+    environment: Environment
+    last_field_observation_at: Timestamp | None
+    evidence: EvidenceScore
+
+
+class FindingFieldEvidence(V2Model):
+    direction: Direction
+    captured_interactions: int
+    endpoint_interactions: int
+    observed_in_request: int
+    strongest_score: int
+    next_action: str
+    coverage_limitation: str
+
+
+class ConsumerEndpoint(V2Model):
+    consumer_id: OpaqueId
+    service_id: OpaqueId
+    environment: Environment
+    method: Method
+    path_template: Route
+    first_observed_at: Timestamp
+    last_observed_at: Timestamp
+    status: Literal["active", "stale"]
+    request_captures: int
+    response_captures: int
+    observation_sources: list[ObservationSource]
+    identity_kinds: list[IdentityKind]
+    confidence: EvidenceScore
+
+
+class InventoryPage(V2Model):
+    items: list[ConsumerEndpoint]
+    next_after: str | None
+
+
+class Relationship(V2Model):
+    method: Method
+    path_template: Route
+    environment: Environment
+    field: JsonPointer
+    evidence: ConsumerEvidenceSnapshot
+
+
+class RelationshipPage(V2Model):
+    items: list[Relationship]
+    next_after: str | None
+    window_start: Timestamp
+    window_end: Timestamp
+
+
+class ServiceCoverage(V2Model):
+    window_start: Timestamp
+    window_end: Timestamp
+    consumers: int
+    active_consumers: int
+    stale_consumers: int
+    observed_consumers: int
+    interactions: int
+    request_captures: int
+    response_captures: int
+
+
+class IntelligenceQuery(StrictModel):
+    environment: Environment | None = None
+    method: Method | None = None
+    path_template: Route | None = None
+    field: JsonPointer | None = None
+    direction: Direction = "response"
+    as_of: IsoTimestamp | None = None
+    lookback_days: int = Field(default=14, ge=1, le=90)
+    freshness_days: int = Field(default=14, ge=1, le=90)
+    limit: int = Field(default=25, ge=1, le=100)
+    after: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,6500}$")
+
+
+class FindingPage(V2Model):
+    items: list[ReportFinding]
+    next_after: str | None

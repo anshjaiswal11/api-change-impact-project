@@ -302,7 +302,10 @@ def render_comment(
     return "\n".join(lines)
 
 
-def render_staging_comment(marker: str, revision: PullRevision, report: dict | None, error: str | None) -> str:
+def render_staging_comment(
+    marker: str, revision: PullRevision, report: dict | None, error: str | None,
+    affected: dict[str, list[dict]] | None = None,
+) -> str:
     lines = [
         marker, "### API customer impact · staging v2", "",
         f"Head {_code(revision.head_sha[:12])} · Base {_code(revision.base_sha[:12])} · Advisory",
@@ -324,7 +327,10 @@ def render_staging_comment(marker: str, revision: PullRevision, report: dict | N
         "Staging counts reflect available evidence. Field exposure records what the API returned. "
         "A dependency requires separate confirmation. Release safety is undetermined.",
     ])
-    findings = report["findings"]
+    findings = sorted(
+        report["findings"],
+        key=lambda row: not (row["change"].get("breaking") and row["change"].get("field_path")),
+    )
     if not findings:
         lines.extend(["", "No supported changes were found in the proposed merge."])
     for finding in findings[:12]:
@@ -346,6 +352,23 @@ def render_staging_comment(marker: str, revision: PullRevision, report: dict | N
             f"- Accounts with unknown dependencies: {int(coverage['consumers_with_unknown_dependencies'])}",
             f"- Historical accounts outside the window: {int(coverage['consumers_classified_not_observed'])}",
         ])
+        if evidence := finding.get("field_evidence"):
+            lines.extend([
+                f"- Accounts with observed request usage: {int(evidence['observed_in_request'])}",
+                f"- Fresh field evidence: {int(confidence['consumers_with_fresh_field_evidence'])} accounts"
+                f" · Stale evidence: {int(coverage['stale_evidence_count'])} accounts",
+                f"- Field capture coverage: {int(evidence['captured_interactions'])}/"
+                f"{int(evidence['endpoint_interactions'])} observed interactions"
+                f" · Strongest evidence score: {int(evidence['strongest_score'])}/100 (heuristic)",
+                f"- Next action — {_code(evidence['next_action'])}",
+            ])
+            if limitation := evidence.get("coverage_limitation"):
+                lines.append(f"- Coverage — {_code(limitation)}")
+        if affected and (consumers := affected.get(change["change_id"])):
+            accounts = ", ".join(
+                f"{_code(row['consumer_id'], 64)} ({_code(row['classification'].replace('_', ' '))})" for row in consumers[:8]
+            )
+            lines.append(f"- Affected accounts in the first page: {accounts}")
     if len(findings) > 12:
         lines.extend(["", f"The saved report includes {len(findings) - 12} further findings."])
     return "\n".join(lines)
@@ -353,7 +376,7 @@ def render_staging_comment(marker: str, revision: PullRevision, report: dict | N
 
 def run(
     pull_request: PullRequest, impact: JsonApi, source: MergeSource, service: str, spec_path: str, lookback_days: int,
-    *, staging_v2: bool = False,
+    *, staging_v2: bool = False, field_environment: str | None = None,
 ) -> int:
     pull = pull_request.get()
     if pull.get("state") != "open":
@@ -374,6 +397,8 @@ def run(
             }
             if staging_v2:
                 payload.update(baseline_git_sha=revision.base_sha, candidate_git_sha=merge_sha)
+                if field_environment:
+                    payload.update(field_level=True, environment=field_environment)
             api_version, findings_key = ("v2", "findings") if staging_v2 else ("v1", "changes")
             report = impact.request("POST", f"/{api_version}/services/{service}/impact-reports", payload)
             if not isinstance(report, dict) or not isinstance(report.get(findings_key), list):
@@ -381,6 +406,7 @@ def run(
             if staging_v2 and (
                 report.get("schema_version") != 2 or report.get("service_id") != service
                 or report.get("baseline_git_sha") != revision.base_sha or report.get("candidate_git_sha") != merge_sha
+                or (field_environment and report.get("environment") != field_environment)
             ):
                 raise WorkflowError("The staging report did not match the verified service and merge revision.")
     except WorkflowError as exc:
@@ -399,10 +425,26 @@ def run(
         show_ids = repository.get("visibility") == "private"
     try:
         if staging_v2:
-            body = render_staging_comment(marker, revision, report, error)
+            affected = {}
+            if report and not error and field_environment and revision.same_repository:
+                repository = pull_request.api.request("GET", pull_request.repo_path)
+                if repository.get("visibility") == "private":
+                    report_id = str(UUID(report["report_id"]))
+                    for finding in [row for row in report["findings"] if row.get("field_evidence")][:5]:
+                        change_id = finding["change"]["change_id"]
+                        if not re.fullmatch(r"[0-9a-f]{64}", change_id):
+                            raise ValueError("Invalid finding ID.")
+                        page = impact.request(
+                            "GET", f"/v2/services/{service}/impact-reports/{report_id}/findings/{change_id}/consumers?limit=25",
+                        )
+                        affected[change_id] = [
+                            row for row in page["consumers"] if row["classification"] in
+                            ("confirmed_dependency", "observed_in_response", "observed_in_request")
+                        ]
+            body = render_staging_comment(marker, revision, report, error, affected)
         else:
             body = render_comment(marker, revision, report, error, show_ids)
-    except (KeyError, AttributeError, TypeError, ValueError):
+    except (KeyError, AttributeError, TypeError, ValueError, WorkflowError):
         error = "The impact backend returned an invalid report."
         body = (
             render_staging_comment(marker, revision, None, error)
@@ -454,6 +496,11 @@ def main() -> int:
         staging_v2 = os.environ.get("API_IMPACT_REPORT_MODE") == "staging-v2"
         if staging_v2 and os.environ.get("GITHUB_EVENT_NAME") != "workflow_dispatch":
             raise WorkflowError("Staging v2 reporting requires a manual workflow dispatch.")
+        field_environment = None
+        if staging_v2 and os.environ.get("API_IMPACT_FIELD_LEVEL") == "true":
+            field_environment = os.environ.get("API_IMPACT_REPORT_ENVIRONMENT") or "production"
+            if not re.fullmatch(r"[a-z][a-z0-9_-]{0,31}", field_environment):
+                raise WorkflowError("Set a valid API_IMPACT_REPORT_ENVIRONMENT.")
         number_value = event.get("number") or (event.get("inputs") or {}).get("pull_request", "")
         repository = os.environ["GITHUB_REPOSITORY"]
         service = os.environ.get("API_IMPACT_SERVICE_ID", "")
@@ -482,7 +529,7 @@ def main() -> int:
         source = MergeSource(f"{_https_url('GITHUB_SERVER_URL')}/{repository}.git", os.environ["GITHUB_TOKEN"])
         return run(
             PullRequest(github, repository, int(number_value)), impact, source, service, spec, lookback,
-            staging_v2=staging_v2,
+            staging_v2=staging_v2, field_environment=field_environment,
         )
     except WorkflowError as exc:
         print(str(exc), file=sys.stderr)

@@ -95,3 +95,27 @@ def test_public_reporter_still_uses_v1_by_default(reporter):
     assert backend.requests[0][1] == "/v1/services/orders/impact-reports"
     assert "baseline_git_sha" not in backend.requests[0][2]
     assert pr.markers == ["<!-- api-change-impact:6f7264657273 -->"]
+
+
+def test_field_level_comment_reports_capture_freshness_and_recommended_action(reporter):
+    pr, backend = Pull(), Backend()
+    example = backend.request("POST", "/v2", {})
+    finding = example["findings"][0]
+    finding["field_evidence"] = {
+        "observed_in_request": 1, "captured_interactions": 2, "endpoint_interactions": 3,
+        "strongest_score": 40, "next_action": "Verify consumer compatibility with integration tests.",
+    }
+    finding["coverage"]["stale_evidence_count"] = 1
+    finding["confidence"]["consumers_with_fresh_field_evidence"] = 1
+    backend.overrides = {"environment": "production", "findings": [finding]}
+    assert reporter(
+        pr, backend, source(), "orders", "openapi.json", 14, staging_v2=True, field_environment="production",
+    ) == 0
+    payload = backend.requests[-1][2]
+    assert payload["field_level"] is True and payload["environment"] == "production"
+    message = pr.comments[0][1]
+    assert "Fresh field evidence: 1 accounts" in message
+    assert "Field capture coverage: 2/3 observed interactions" in message
+    assert "40/100 (heuristic)" in message
+    assert "Verify consumer compatibility" in message
+    assert "hidden-real-account" not in message

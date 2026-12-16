@@ -16,6 +16,12 @@ The repository now includes a versioned contract analysis engine and report hist
 
 Existing collectors and customer GitHub comments continue to use v1. The Phase 1 analyzer is available through the v2 API after deployment. Pilot traffic and release outcomes still need separate validation. [Phase 1 architecture and rollout](docs/phase-1.md)
 
+## Phase 2 field intelligence
+
+Phase 2 adds an environment-scoped inventory of consumers and endpoints, nested request and response field evidence, array-aware schema matching, and an explicit confidence breakdown. It also adds service-scoped query APIs and a manual field-level mode for the trusted GitHub staging reporter. The same saved-report store keeps the evidence behind each finding.
+
+The engineering branch is ready for staged validation. Existing pilot observations and PDF roadmap status are unchanged by this implementation. Staging validation should compare real authenticated traffic, expected field capture, saved reports, and the redacted PR comment before the collector is enabled more broadly. [Phase 2 architecture, migration, and usage](docs/phase-2.md)
+
 ## What this project does
 
 API Change Impact helps B2B software teams review API changes before they merge. A contract comparison can flag a removed field or a changed type. This project connects that change to evidence from deployed APIs so the reviewer can see which integrations received the field, which have a confirmed dependency, and where the team needs more evidence.

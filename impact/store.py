@@ -12,7 +12,8 @@ from .contract_diff import ResponseKey
 from .migrate import apply_migrations
 from .models import (
     AffectedClassification, ConsumerEvidencePage, ConsumerEvidenceSnapshot, Evidence,
-    HistoricalImpactReport, ReportMetadata, ReportPage, ResponseObservation, utc_timestamp,
+    FieldEvidenceEvent, HistoricalImpactReport, InteractionObservation, ReportMetadata, ReportPage,
+    ResponseObservation, ScopedEvidence, utc_timestamp,
 )
 
 
@@ -63,7 +64,7 @@ class EvidenceStore:
             else:
                 self._enable_wal(connection)
                 connection.execute("BEGIN IMMEDIATE")
-            return apply_migrations(connection)
+            return apply_migrations(connection, postgres=bool(self.database_url))
 
     @staticmethod
     def _enable_wal(connection: sqlite3.Connection) -> None:
@@ -174,7 +175,7 @@ class EvidenceStore:
             )
             return result.rowcount > 0
 
-    def save(self, service_id: str, events: list[Evidence]) -> int:
+    def save(self, service_id: str, events: Iterable[Evidence | FieldEvidenceEvent]) -> int:
         inserted = 0
         with self._connection() as connection:
             self._lock_service_write(connection, service_id)
@@ -189,6 +190,13 @@ class EvidenceStore:
                 data["observed_at"] = observed_at
                 if isinstance(event, ResponseObservation):
                     data["fields"] = sorted(set(event.fields))
+                elif isinstance(event, InteractionObservation):
+                    for direction in ("request_fields", "response_fields"):
+                        if data[direction] is not None:
+                            canonical = {(item["path"], tuple(sorted(item["array_positions"]))) for item in data[direction]}
+                            data[direction] = [{"path": path, "array_positions": positions} for path, positions in sorted(canonical)]
+                elif isinstance(event, ScopedEvidence):
+                    data["field"]["array_positions"].sort()
                 payload = json.dumps(data, sort_keys=True, separators=(",", ":"))
                 keys = (event.method, event.path_template, event.status_code, observed_at, payload)
                 result = self._execute(
@@ -245,9 +253,10 @@ class EvidenceStore:
                 rows = self._stream(
                     connection,
                     """
-                    SELECT event_json FROM evidence
-                    WHERE service_id = ? AND method = ? AND path_template = ? AND status_code = ?
-                        AND observed_at BETWEEN ? AND ?
+                    SELECT e.event_json FROM evidence e
+                    JOIN evidence_context c ON e.service_id = c.service_id AND e.event_id = c.event_id
+                    WHERE e.service_id = ? AND e.method = ? AND e.path_template = ? AND e.status_code = ?
+                        AND e.observed_at BETWEEN ? AND ? AND c.environment = 'legacy'
                     """,
                     (service_id, *response, start, end),
                 )
@@ -255,7 +264,10 @@ class EvidenceStore:
                     yield response, json.loads(payload)
 
     @contextmanager
-    def analysis_evidence(self, service_id: str, operations: list[tuple[str, str]], start: datetime, end: datetime):
+    def analysis_evidence(
+        self, service_id: str, operations: list[tuple[str, str]], start: datetime, end: datetime,
+        environment: str = "legacy",
+    ):
         with self._connection() as connection:
             self._begin_read_snapshot(connection)
             if not self.database_url:
@@ -264,28 +276,58 @@ class EvidenceStore:
             ingested_at, retained_since = self._evidence_state(connection, service_id)
             cutoff = retained_since or ""
             end_at = utc_timestamp(end)
-            consumer = "event_json::jsonb ->> 'consumer_id'" if self.database_url else (
-                "json_extract(event_json, '$.consumer_id')"
-            )
             total, observed = self._execute(
                 connection,
-                f"""SELECT COUNT(DISTINCT {consumer}),
-                    COUNT(DISTINCT CASE WHEN observed_at >= ? THEN {consumer} END) FROM evidence
-                    WHERE service_id = ? AND observed_at BETWEEN ? AND ?""",
-                (utc_timestamp(start), service_id, cutoff, end_at),
+                """SELECT COUNT(DISTINCT consumer_id),
+                    COUNT(DISTINCT CASE WHEN observed_at >= ? THEN consumer_id END) FROM evidence_context
+                    WHERE service_id = ? AND environment = ? AND observed_at BETWEEN ? AND ?""",
+                (utc_timestamp(start), service_id, environment, cutoff, end_at),
             ).fetchone()
-            rows = self._operation_events(connection, service_id, operations, cutoff, end_at)
+            rows = self._operation_events(connection, service_id, operations, cutoff, end_at, environment)
             with closing(rows):
                 yield total, observed, datetime.fromisoformat(ingested_at) if ingested_at else None, rows
 
     def _operation_events(
-        self, connection, service_id: str, operations: list[tuple[str, str]], cutoff: str, end: str,
+        self, connection, service_id: str, operations: list[tuple[str, str]], cutoff: str, end: str, environment: str,
     ) -> Iterator[tuple[str, str, int, dict]]:
-        query = """SELECT status_code, event_json FROM evidence
-                   WHERE service_id = ? AND method = ? AND path_template = ? AND observed_at BETWEEN ? AND ?"""
         for method, path in operations:
-            for status, payload in self._stream(connection, query, (service_id, method, path, cutoff, end)):
-                yield method, path, status, json.loads(payload)
+            for _, _, _, status, event in self._context_events(
+                connection, service_id, cutoff, end, environment=environment, method=method, path=path,
+            ):
+                yield method, path, status, event
+
+    @contextmanager
+    def intelligence_events(
+        self, service_id: str, end: datetime, *, environment: str | None = None, consumer: str | None = None,
+        method: str | None = None, path: str | None = None,
+    ):
+        with self._connection() as connection:
+            self._begin_read_snapshot(connection)
+            if not self.database_url:
+                deadline = monotonic() + 10
+                connection.set_progress_handler(lambda: monotonic() > deadline, 10_000)
+            _, cutoff = self._evidence_state(connection, service_id)
+            rows = self._context_events(
+                connection, service_id, cutoff or "", utc_timestamp(end),
+                environment=environment, consumer=consumer, method=method, path=path,
+            )
+            with closing(rows):
+                yield rows
+
+    def _context_events(
+        self, connection, service_id: str, cutoff: str, end: str, *, environment: str | None,
+        consumer: str | None = None, method: str | None = None, path: str | None = None,
+    ) -> Iterator[tuple[str, str, str, int, dict]]:
+        sql = """SELECT c.environment, c.method, c.path_template, e.status_code, e.event_json
+            FROM evidence_context c JOIN evidence e ON e.service_id = c.service_id AND e.event_id = c.event_id
+            WHERE c.service_id = ? AND c.observed_at BETWEEN ? AND ?"""
+        parameters = [service_id, cutoff, end]
+        for column, value in (("environment", environment), ("consumer_id", consumer), ("method", method), ("path_template", path)):
+            if value is not None:
+                sql += f" AND c.{column} = ?"
+                parameters.append(value)
+        for env, verb, route, status, payload in self._stream(connection, sql, tuple(parameters)):
+            yield env, verb, route, status, json.loads(payload)
 
     def _stream(self, connection, sql: str, parameters: tuple) -> Iterator[tuple]:
         if self.database_url:
@@ -396,7 +438,7 @@ class EvidenceStore:
                 connection,
                 """SELECT change_id, consumer_id, classification FROM impact_report_consumers
                    WHERE service_id = ? AND report_id = ? AND classification IN
-                   ('observed_in_response', 'confirmed_dependency')""", (service_id, str(report_id)),
+                   ('observed_in_response', 'observed_in_request', 'confirmed_dependency')""", (service_id, str(report_id)),
             )
             for change_id, consumer_id, classification in rows:
                 affected.setdefault(change_id, {})[consumer_id] = classification

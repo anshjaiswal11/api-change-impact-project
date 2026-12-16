@@ -41,3 +41,4 @@ jobs:
       - run: python -m pip install -r requirements-dev.txt
       - run: python deploy/fetch_oasdiff.py
       - run: python -m pytest -q
+      - run: node --test tests/test_express_collector.cjs

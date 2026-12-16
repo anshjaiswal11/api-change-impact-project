@@ -20,3 +20,10 @@ and posts a separate staging comment with its report ID and aggregate evidence.
 Use an authorized report credential to retrieve the snapshot at
 `GET /v2/services/{service_id}/impact-reports/{report_id}`. Routine live
 reporting uses the existing credentials, comment, and v1 behavior.
+
+On a Phase 2 staging backend, add `-f field_level=true` and set
+`API_IMPACT_REPORT_ENVIRONMENT` to the collector environment when it differs
+from `production`. The saved report contains the consumer evidence and the public PR
+comment shows counts, freshness, confidence, and the next review action. The Express
+collector's `observeInteractionJson` middleware uses request and response allowlists
+with an authenticated account mapping. [Phase 2 configuration and examples](../docs/phase-2.md)

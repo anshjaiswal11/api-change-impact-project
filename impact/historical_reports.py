@@ -1,26 +1,21 @@
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from time import monotonic
 from uuid import uuid4
 
 from .confidence import ConsumerEvidence, EvidenceWindow, TelemetryScope, assess
 from .contract_diff import ContractDiff
+from .intelligence import AnalysisLimit, MAX_EVENTS, Signal, evidence_window
 from .models import (
-    ConsumerEvidenceSnapshot, ConsumerImpactDelta, FindingDelta, HistoricalImpactReport,
+    ConsumerEvidenceSnapshot, ConsumerImpactDelta, Direction, FindingDelta, FindingFieldEvidence, HistoricalImpactReport,
     NormalizedChange, ReportAnalysisRequest, ReportComparison, ReportFinding,
 )
 from .normalization import normalize
 from .store import EvidenceStore
 
 
-MAX_EVENTS = 250_000
 MAX_CONSUMER_ROWS = 25_000
-MIN_TIMESTAMP = datetime(1970, 1, 1, tzinfo=timezone.utc)
-
-
-class AnalysisLimit(ValueError):
-    pass
 
 
 @dataclass(frozen=True)
@@ -28,28 +23,35 @@ class EvidenceScope:
     status: int | None
     field: str | None
     telemetry: TelemetryScope
+    direction: Direction | None = None
 
     @classmethod
-    def for_change(cls, change: NormalizedChange) -> "EvidenceScope":
+    def for_change(cls, change: NormalizedChange, field_level: bool = False) -> "EvidenceScope":
         status = change.status_code or ""
+        pointer = change.field_path
+        if field_level and pointer and pointer.split("/").count("*") > change.metadata.get("array_item_depth", 0):
+            pointer = None
+        if (field_level and change.schema_location == "request" and change.media_type == "application/json"
+                and pointer is not None):
+            return cls(None, pointer, "request_field", "request")
         if not (status.isdecimal() and 200 <= int(status) <= 299
                 and change.media_type in (None, "application/json")):
             return cls(None, None, "endpoint_only")
-        if change.field_path is None or change.metadata.get("array_item_depth"):
+        if pointer is None or (not field_level and change.metadata.get("array_item_depth")):
             return cls(int(status), None, "response")
-        return cls(int(status), change.field_path, "response_field")
+        return cls(int(status), pointer, "response_field", "response" if field_level else None)
 
 
 def create_report(
     service_id: str, request: ReportAnalysisRequest, store: EvidenceStore, diff: ContractDiff,
 ) -> HistoricalImpactReport:
     analyzed_at = datetime.now(timezone.utc)
-    end = request.as_of or analyzed_at
-    window = EvidenceWindow(max(MIN_TIMESTAMP, end - timedelta(days=request.lookback_days)), end, request.freshness_days)
+    window = evidence_window(request.as_of or analyzed_at, request.lookback_days, request.freshness_days)
+    environment = request.environment or ("production" if request.field_level else None)
     raw, baseline_digest, candidate_digest = diff.structured_diff(request.baseline, request.candidate, validate=True)
     changes = normalize(raw, request.baseline, request.candidate)
     findings, consumers, total_known, observed_consumers, last_ingestion = _join_evidence(
-        store, service_id, changes, window,
+        store, service_id, changes, window, environment,
     )
     report = HistoricalImpactReport(
         report_id=uuid4(), service_id=service_id, analyzed_at=analyzed_at,
@@ -60,7 +62,7 @@ def create_report(
         baseline_git_sha=request.baseline_git_sha, candidate_git_sha=request.candidate_git_sha,
         total_known_consumers=total_known, observed_consumers_in_window=observed_consumers,
         last_successful_ingestion_at=last_ingestion,
-        finding_count=len(findings), findings=findings,
+        finding_count=len(findings), findings=findings, environment=environment,
     )
     store.save_report(report, consumers)
     return report
@@ -68,57 +70,79 @@ def create_report(
 
 def _join_evidence(
     store: EvidenceStore, service_id: str, changes: list[NormalizedChange], window: EvidenceWindow,
+    environment: str | None = None,
 ) -> tuple[list[ReportFinding], dict[str, list[ConsumerEvidenceSnapshot]], int, int, datetime | None]:
     scopes = defaultdict(set)
     for change in changes:
-        scopes[(change.method, change.path_template)].add(EvidenceScope.for_change(change))
+        scopes[(change.method, change.path_template)].add(EvidenceScope.for_change(change, environment is not None))
 
     accounts: dict[tuple[str, str, EvidenceScope], dict[str, ConsumerEvidence]] = defaultdict(dict)
     deadline = monotonic() + 10
     state_count = 0
-    with store.analysis_evidence(service_id, sorted(scopes), window.start, window.end) as evidence:
+    with store.analysis_evidence(service_id, sorted(scopes), window.start, window.end, environment or "legacy") as evidence:
         total_known, observed_consumers, last_ingestion, rows = evidence
         for scanned, (method, path, status, event) in enumerate(rows, 1):
             if scanned > MAX_EVENTS:
                 raise AnalysisLimit("Too much retained evidence for a synchronous report. Split the contract by operation.")
             if scanned % 256 == 0 and monotonic() > deadline:
                 raise AnalysisLimit("The evidence analysis exceeded its processing budget.")
-            timestamp = datetime.fromisoformat(event["observed_at"])
-            consumer_id = event["consumer_id"]
-            observation = event["kind"] == "response_seen"
-            fields = set(event["fields"]) if observation else {event["field"]}
+            signal = Signal.from_event(event)
             for scope in scopes[(method, path)]:
-                if scope.status not in (None, status) or (not observation and scope.field not in fields):
+                direction = scope.direction or ("response" if scope.field is not None else None)
+                if scope.status not in (None, status) or (
+                    signal.confirmation and not signal.confirms(direction, scope.field, schema_match=scope.direction is not None)
+                ):
                     continue
                 by_consumer = accounts[(method, path, scope)]
-                if consumer_id not in by_consumer:
+                if signal.consumer not in by_consumer:
                     state_count += 1
                     if state_count > MAX_CONSUMER_ROWS:
                         raise AnalysisLimit("Too many consumer evidence rows for a synchronous report.")
-                    by_consumer[consumer_id] = ConsumerEvidence()
-                account = by_consumer[consumer_id]
-                if observation:
-                    account.observe(timestamp, timestamp >= window.start, scope.field in fields)
-                else:
-                    account.confirm(event["source"], timestamp)
+                    by_consumer[signal.consumer] = ConsumerEvidence()
+                signal.add(
+                    by_consumer[signal.consumer], window, direction, scope.field, schema_match=scope.direction is not None,
+                )
 
     findings = []
     consumers = {}
     snapshots = {}
     snapshot_rows = 0
     for change in changes:
-        scope = EvidenceScope.for_change(change)
+        scope = EvidenceScope.for_change(change, environment is not None)
         key = (change.method, change.path_template, scope)
         if key not in snapshots:
             snapshots[key] = [
-                account.snapshot(consumer, window) for consumer, account in accounts[key].items()
+                account.snapshot(consumer, window, direction=scope.direction, environment=environment or "legacy")
+                for consumer, account in accounts[key].items()
             ]
         rows = snapshots[key]
         snapshot_rows += len(rows)
         if snapshot_rows > MAX_CONSUMER_ROWS or monotonic() > deadline:
             raise AnalysisLimit("The evidence snapshot exceeds the synchronous reporting budget.")
         coverage, confidence = assess(rows, window, scope.telemetry, total_known, last_ingestion)
-        findings.append(ReportFinding(change=change, coverage=coverage, confidence=confidence))
+        details = None
+        if scope.direction:
+            observations = [row.field_evidence.evidence for row in rows]
+            request_usage = sum(row.field_observations_in_window > 0 for row in rows) if scope.direction == "request" else 0
+            if coverage.consumers_with_confirmed_dependencies:
+                next_action = "Coordinate a compatibility or migration plan with confirmed consumers."
+            elif coverage.consumers_with_field_exposure or request_usage:
+                next_action = "Verify consumer behavior and compatibility with integration tests."
+            else:
+                next_action = "Review capture coverage and ask consumer owners to validate the change."
+            captured = sum(item.captured_interactions for item in observations)
+            interactions = sum(item.endpoint_interactions for item in observations)
+            details = FindingFieldEvidence(
+                direction=scope.direction, captured_interactions=captured, endpoint_interactions=interactions,
+                observed_in_request=request_usage, strongest_score=max((item.score for item in observations), default=0),
+                next_action=next_action,
+                coverage_limitation=(
+                    "No matching field capture in the monitoring window." if not captured
+                    else "Some observed interactions lack capture for this side." if captured < interactions
+                    else "Counts describe sampled, allowlisted observations in the selected environment."
+                ),
+            )
+        findings.append(ReportFinding(change=change, coverage=coverage, confidence=confidence, field_evidence=details))
         consumers[change.change_id] = rows
     return findings, consumers, total_known, observed_consumers, last_ingestion
 

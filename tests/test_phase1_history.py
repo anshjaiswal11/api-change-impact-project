@@ -224,7 +224,7 @@ def test_concurrent_migrations_and_idempotent_ingestion(database):
     store = EvidenceStore(*database)
     events = EvidenceBatch.model_validate({"events": [observed("same", [FIELD, FIELD])]}).events
     with ThreadPoolExecutor(max_workers=6) as pool:
-        assert set(pool.map(lambda _: store.initialize(), range(6))) == {2}
+        assert set(pool.map(lambda _: store.initialize(), range(6))) == {3}
         outcomes = list(pool.map(lambda _: store.save("orders", events), range(12)))
     assert sorted(outcomes) == [0] * 11 + [1]
 
@@ -265,7 +265,7 @@ def test_existing_sqlite_database_migrates_in_place(tmp_path):
         ))
         conn.execute("INSERT INTO service_credentials VALUES (?, ?, ?)", ("orders", "report", "c" * 64))
     store = EvidenceStore(db)
-    assert store.initialize() == store.initialize() == 2
+    assert store.initialize() == store.initialize() == 3
     assert store.matches_service_credential("orders", "report", "c" * 64)
     with store.analysis_evidence(
         "orders", [("GET", "/orders/{id}")], datetime.fromisoformat(SEEN), datetime.fromisoformat(END),

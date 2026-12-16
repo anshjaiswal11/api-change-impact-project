@@ -4,10 +4,10 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "api-change-impact-collector"
-version = "0.4.0"
+version = "0.5.0"
 description = "FastAPI collector for API customer impact reports"
 requires-python = ">=3.11"
-dependencies = ["fastapi>=0.115,<1", "pydantic>=2.8,<3", "httpx2==2.18.1"]
+dependencies = ["fastapi>=0.115,<1", "pydantic>=2.12,<3", "httpx2==2.18.1"]
 
 [tool.setuptools]
 packages = ["api_impact_collector"]

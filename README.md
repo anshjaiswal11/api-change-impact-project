@@ -1,10 +1,14 @@
 # API Change Impact
 
-A backend for release reviewers who need to know which customer integrations a REST API change could affect. It compares bundled OpenAPI specifications with oasdiff and joins supported findings to privacy-conscious evidence stored in PostgreSQL or SQLite. Phase 1 adds a versioned analyzer, evidence freshness and coverage, and immutable report history. The GitHub integration continues to use the original v1 response-field report.
+A backend for release reviewers who need to know which customer integrations a REST API change could affect. It compares bundled OpenAPI specifications with oasdiff and joins findings to privacy-conscious evidence in PostgreSQL or SQLite. Phase 2 adds request-field tracking, array-aware response evidence, an environment-scoped consumer inventory, and an opt-in field-level GitHub report.
 
-[Project overview and roadmap status](project.md) · [Phase 1 architecture, migrations, and rollout](docs/phase-1.md)
+[Project overview and roadmap status](project.md) · [Phase 1 architecture and rollout](docs/phase-1.md) · [Phase 2 collector, API, and migration guide](docs/phase-2.md)
 
 The hosted backend source is at the repository root. The separate [live Orders demo](demos/live-orders/README.md) can be deployed from its own directory. [Express and public GitHub pilot integrations](integrations/README.md) are included as reference code.
+
+## Use Phase 2 field intelligence
+
+Set a non-legacy `environment` on the FastAPI collector or configure the Express `observeInteractionJson` middleware. Enable specific request and response JSON Pointer allowlists after establishing a trusted account identity. Use `GET /v2/services/{service_id}/consumers`, `/fields/consumers`, and `/coverage` to inspect the resulting evidence. Send `field_level: true` and the matching environment to the existing v2 report POST to save a field-level report. [Configuration, evidence formats, and endpoint details](docs/phase-2.md)
 
 ## Onboard a customer
 
@@ -75,7 +79,7 @@ Interactive API docs are available at [localhost:8000/docs](http://127.0.0.1:800
 
 The Vercel entry point is `app.py`. Its build downloads a checksum-pinned Linux oasdiff binary. The hosted service requires a PostgreSQL connection through `API_IMPACT_DATABASE_URL` or the Vercel storage integration's `DATABASE_URL`. Local runs default to SQLite. [FastAPI on Vercel](https://vercel.com/docs/frameworks/backend/fastapi)
 
-Run `python -m impact.migrate` against the target database before release. The app also checks and applies pending migrations at startup for existing deployment setups. Back up the database, rehearse on a staging copy, and configure edge rate limits for ingestion and analysis before exposing the upgraded backend. [Migration and deployment steps](docs/phase-1.md#migrate-and-deploy)
+Run `python -m impact.migrate` against the target database before release. The app also checks and applies pending migrations at startup for existing deployment setups. Back up the database, rehearse on a staging copy, and configure edge rate limits for ingestion and analysis before exposing the upgraded backend. [Migration and deployment steps](docs/phase-1.md#migrate-and-deploy) · [Phase 2 migration and verification](docs/phase-2.md#migrate-verify-and-operate)
 
 Set `API_IMPACT_TOKEN` and the service-scoped `API_IMPACT_REPORT_TOKENS` map as production secrets. Use the operator token to import existing observations through the evidence endpoint. Keep event IDs and timestamps intact so retries preserve the original evidence. Confirm that the hosted report contains the expected accounts before switching the GitHub repository's `API_IMPACT_URL`, then dispatch the workflow against an open pull request.
 
