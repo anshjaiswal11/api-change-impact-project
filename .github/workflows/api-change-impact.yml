@@ -1,0 +1,39 @@
+name: API customer impact
+
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize, ready_for_review, edited]
+  workflow_dispatch:
+    inputs:
+      pull_request:
+        description: Open pull request number
+        required: true
+        type: number
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: api-customer-impact-${{ github.event.pull_request.number || inputs.pull_request }}
+  cancel-in-progress: true
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Check out the trusted workflow revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - name: Publish the API change impact report
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          API_IMPACT_REPORT_TOKEN: ${{ secrets.API_IMPACT_REPORT_TOKEN }}
+          API_IMPACT_URL: ${{ vars.API_IMPACT_URL }}
+          API_IMPACT_SERVICE_ID: ${{ vars.API_IMPACT_SERVICE_ID }}
+          API_IMPACT_SPEC_PATH: ${{ vars.API_IMPACT_SPEC_PATH }}
+          API_IMPACT_LOOKBACK_DAYS: ${{ vars.API_IMPACT_LOOKBACK_DAYS }}
+        run: python3 -I integrations/github/pr_impact.py

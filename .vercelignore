@@ -1,0 +1,11 @@
+.env*
+.vercel/
+.github/
+bin/
+examples/
+demos/
+integrations/
+onboarding/
+onboard_customer.py
+tests/
+requirements-dev.txt
