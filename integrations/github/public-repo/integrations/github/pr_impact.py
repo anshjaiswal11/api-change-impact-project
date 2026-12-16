@@ -14,6 +14,7 @@ from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import quote, urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
+from uuid import UUID
 
 
 _MAX_JSON = 8 * 1024 * 1024
@@ -149,7 +150,7 @@ class MergeSource:
 
     def read_specs(
         self, pull_request: PullRequest, pull: dict, revision: PullRevision, spec_path: str,
-    ) -> tuple[dict, dict] | None:
+    ) -> tuple[dict, dict, str] | None:
         environment = {
             name: value for name, value in os.environ.items()
             if not name.startswith("GIT_") and name not in {"GITHUB_TOKEN", "API_IMPACT_REPORT_TOKEN"}
@@ -217,7 +218,10 @@ class MergeSource:
                     "--", self.remote_url, ref, allow_failure=True,
                 )
                 if result is not None and git("show", "-s", "--format=%P", "FETCH_HEAD").strip() == parents:
-                    return spec(revision.base_sha), spec("FETCH_HEAD")
+                    merge_sha = git("rev-parse", "FETCH_HEAD").strip().decode("ascii")
+                    if not _SHA.fullmatch(merge_sha):
+                        raise WorkflowError("Git did not provide a valid merge commit ID.")
+                    return spec(revision.base_sha), spec(merge_sha), merge_sha
 
         raise WorkflowError("GitHub's merge preview is unavailable or has stale commit parents. Rerun the workflow.")
 
@@ -298,8 +302,58 @@ def render_comment(
     return "\n".join(lines)
 
 
+def render_staging_comment(marker: str, revision: PullRevision, report: dict | None, error: str | None) -> str:
+    lines = [
+        marker, "### API customer impact · staging v2", "",
+        f"Head {_code(revision.head_sha[:12])} · Base {_code(revision.base_sha[:12])} · Advisory",
+    ]
+    if error:
+        lines.extend(["", f"**Analysis unavailable.** {error}"])
+        return "\n".join(lines)
+    if report is None:
+        lines.extend(["", "The configured API contract is unchanged in the proposed merge."])
+        return "\n".join(lines)
+
+    report_id = str(UUID(report["report_id"]))
+    start, end = (_code(report[key][:10]) for key in ("window_start", "window_end"))
+    lines.extend([
+        "",
+        f"Saved report {_code(report_id)} · Merge {_code(report['candidate_git_sha'][:12])}"
+        f" · Evidence window {start} to {end} UTC.",
+        "",
+        "Staging counts reflect available evidence. Field exposure records what the API returned. "
+        "A dependency requires separate confirmation. Release safety is undetermined.",
+    ])
+    findings = report["findings"]
+    if not findings:
+        lines.extend(["", "No supported changes were found in the proposed merge."])
+    for finding in findings[:12]:
+        change, coverage, confidence = (finding[key] for key in ("change", "coverage", "confidence"))
+        endpoint = _code(f"{change['method']} {change['path_template']}")
+        scope = " · ".join(
+            _code(part) for part in (change.get("status_code"), change.get("field_path")) if part is not None
+        )
+        description = _code(change["description"])
+        lines.extend([
+            "",
+            f"#### {description} · {endpoint}" + (f" · {scope}" if scope else ""),
+            f"Severity {_code(change['severity'].replace('_', ' '))}"
+            f" · Telemetry {_code(confidence['telemetry_scope'].replace('_', ' '))}"
+            f" · Confidence {_code(confidence['assessment'].replace('_', ' '))}.",
+            f"- Endpoint accounts in the evidence window: {int(coverage['consumers_observed_in_window'])}",
+            f"- Accounts with field exposure: {int(coverage['consumers_with_field_exposure'])}",
+            f"- Accounts with confirmed dependencies: {int(coverage['consumers_with_confirmed_dependencies'])}",
+            f"- Accounts with unknown dependencies: {int(coverage['consumers_with_unknown_dependencies'])}",
+            f"- Historical accounts outside the window: {int(coverage['consumers_classified_not_observed'])}",
+        ])
+    if len(findings) > 12:
+        lines.extend(["", f"The saved report includes {len(findings) - 12} further findings."])
+    return "\n".join(lines)
+
+
 def run(
     pull_request: PullRequest, impact: JsonApi, source: MergeSource, service: str, spec_path: str, lookback_days: int,
+    *, staging_v2: bool = False,
 ) -> int:
     pull = pull_request.get()
     if pull.get("state") != "open":
@@ -313,31 +367,47 @@ def run(
         if specs is None:
             print("The pull request moved before the merge preview was available.")
             return 0
-        baseline, candidate = specs
+        baseline, candidate, merge_sha = specs
         if baseline != candidate:
-            report = impact.request("POST", f"/v1/services/{service}/impact-reports", {
+            payload = {
                 "baseline": baseline, "candidate": candidate, "lookback_days": lookback_days,
-            })
-            if not isinstance(report, dict) or not isinstance(report.get("changes"), list):
+            }
+            if staging_v2:
+                payload.update(baseline_git_sha=revision.base_sha, candidate_git_sha=merge_sha)
+            api_version, findings_key = ("v2", "findings") if staging_v2 else ("v1", "changes")
+            report = impact.request("POST", f"/{api_version}/services/{service}/impact-reports", payload)
+            if not isinstance(report, dict) or not isinstance(report.get(findings_key), list):
                 raise WorkflowError("The impact backend returned an invalid report.")
+            if staging_v2 and (
+                report.get("schema_version") != 2 or report.get("service_id") != service
+                or report.get("baseline_git_sha") != revision.base_sha or report.get("candidate_git_sha") != merge_sha
+            ):
+                raise WorkflowError("The staging report did not match the verified service and merge revision.")
     except WorkflowError as exc:
         error = str(exc)
 
-    marker = f"<!-- api-change-impact:{service.encode().hex()} -->"
+    channel = "api-change-impact-staging-v2" if staging_v2 else "api-change-impact"
+    marker = f"<!-- {channel}:{service.encode().hex()} -->"
     comment_id = pull_request.find_comment(marker)
     if comment_id is None and report is None and error is None:
         print("The configured API contract is unchanged.")
         return 0
 
     show_ids = False
-    if report and report["changes"] and revision.same_repository:
+    if not staging_v2 and not error and report and report["changes"] and revision.same_repository:
         repository = pull_request.api.request("GET", pull_request.repo_path)
         show_ids = repository.get("visibility") == "private"
     try:
-        body = render_comment(marker, revision, report, error, show_ids)
+        if staging_v2:
+            body = render_staging_comment(marker, revision, report, error)
+        else:
+            body = render_comment(marker, revision, report, error, show_ids)
     except (KeyError, AttributeError, TypeError, ValueError):
         error = "The impact backend returned an invalid report."
-        body = render_comment(marker, revision, None, error, False)
+        body = (
+            render_staging_comment(marker, revision, None, error)
+            if staging_v2 else render_comment(marker, revision, None, error, False)
+        )
 
     current = pull_request.get()
     if current.get("state") != "open" or PullRevision.from_response(current) != revision:
@@ -347,7 +417,7 @@ def run(
     if error:
         print(error, file=sys.stderr)
         return 1
-    print("Published the API customer impact comment.")
+    print("Published the staging v2 impact comment." if staging_v2 else "Published the API customer impact comment.")
     return 0
 
 
@@ -381,6 +451,9 @@ def workflow_run_pr(github: JsonApi, repository: str, workflow_run: dict) -> int
 def main() -> int:
     try:
         event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_bytes())
+        staging_v2 = os.environ.get("API_IMPACT_REPORT_MODE") == "staging-v2"
+        if staging_v2 and os.environ.get("GITHUB_EVENT_NAME") != "workflow_dispatch":
+            raise WorkflowError("Staging v2 reporting requires a manual workflow dispatch.")
         number_value = event.get("number") or (event.get("inputs") or {}).get("pull_request", "")
         repository = os.environ["GITHUB_REPOSITORY"]
         service = os.environ.get("API_IMPACT_SERVICE_ID", "")
@@ -407,7 +480,10 @@ def main() -> int:
         if not re.fullmatch(r"[1-9][0-9]{0,9}", str(number_value)):
             raise WorkflowError("Provide a valid GitHub pull request number.")
         source = MergeSource(f"{_https_url('GITHUB_SERVER_URL')}/{repository}.git", os.environ["GITHUB_TOKEN"])
-        return run(PullRequest(github, repository, int(number_value)), impact, source, service, spec, lookback)
+        return run(
+            PullRequest(github, repository, int(number_value)), impact, source, service, spec, lookback,
+            staging_v2=staging_v2,
+        )
     except WorkflowError as exc:
         print(str(exc), file=sys.stderr)
     except (KeyError, AttributeError, ValueError, TypeError, OSError):
