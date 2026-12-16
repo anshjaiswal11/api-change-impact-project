@@ -22,6 +22,12 @@ Phase 2 adds an environment-scoped inventory of consumers and endpoints, nested 
 
 The engineering branch is ready for staged validation. Existing pilot observations and PDF roadmap status are unchanged by this implementation. Staging validation should compare real authenticated traffic, expected field capture, saved reports, and the redacted PR comment before the collector is enabled more broadly. [Phase 2 architecture, migration, and usage](docs/phase-2.md)
 
+## Phase 3 business impact
+
+Phase 3 connects explicitly mapped customer accounts and manual billing inputs to saved technical reports. It calculates separate confirmed, observed, unknown, and no-recent-evidence exposure by currency, ranks accounts with evidence-backed reasons, and compares stored assessments and deployment scenarios. The business data uses its own tenant credentials and private reports.
+
+Live billing providers and authorized pilot billing imports are future rollout work. The engineering milestone alone does not advance the product beyond the PDF's Pilot stage. [Phase 3 architecture, methodology, and security](docs/phase-3.md)
+
 ## What this project does
 
 API Change Impact helps B2B software teams review API changes before they merge. A contract comparison can flag a removed field or a changed type. This project connects that change to evidence from deployed APIs so the reviewer can see which integrations received the field, which have a confirmed dependency, and where the team needs more evidence.

@@ -271,6 +271,7 @@ class ConsumerEvidenceSnapshot(V2Model):
     responses_in_window: int
     field_observations_in_window: int
     field_evidence: "FieldEvidenceDetail | None" = Field(default=None, exclude_if=lambda value: value is None)
+    endpoint_confirmation_path_sample: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
 
 
 class EvidenceCoverage(V2Model):

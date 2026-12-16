@@ -1,14 +1,18 @@
 # API Change Impact
 
-A backend for release reviewers who need to know which customer integrations a REST API change could affect. It compares bundled OpenAPI specifications with oasdiff and joins findings to privacy-conscious evidence in PostgreSQL or SQLite. Phase 2 adds request-field tracking, array-aware response evidence, an environment-scoped consumer inventory, and an opt-in field-level GitHub report.
+A backend for release reviewers who need to know which customer integrations a REST API change could affect. It compares bundled OpenAPI specifications with oasdiff and joins findings to privacy-conscious evidence in PostgreSQL or SQLite. Phase 2 adds request-field tracking and array-aware response evidence. Phase 3 adds private, tenant-scoped customer and revenue exposure assessments.
 
-[Project overview and roadmap status](project.md) · [Phase 1 architecture and rollout](docs/phase-1.md) · [Phase 2 collector, API, and migration guide](docs/phase-2.md)
+[Project overview and roadmap status](project.md) · [Phase 1 architecture and rollout](docs/phase-1.md) · [Phase 2 collector, API, and migration guide](docs/phase-2.md) · [Phase 3 business impact guide](docs/phase-3.md)
 
 The hosted backend source is at the repository root. The separate [live Orders demo](demos/live-orders/README.md) can be deployed from its own directory. [Express and public GitHub pilot integrations](integrations/README.md) are included as reference code.
 
 ## Use Phase 2 field intelligence
 
 Set a non-legacy `environment` on the FastAPI collector or configure the Express `observeInteractionJson` middleware. Enable specific request and response JSON Pointer allowlists after establishing a trusted account identity. Use `GET /v2/services/{service_id}/consumers`, `/fields/consumers`, and `/coverage` to inspect the resulting evidence. Send `field_level: true` and the matching environment to the existing v2 report POST to save a field-level report. [Configuration, evidence formats, and endpoint details](docs/phase-2.md)
+
+## Use Phase 3 business impact
+
+Run migration 4, provision a tenant and its service assignments, and import customer accounts through validated JSON or CSV. Explicitly map opaque consumer IDs to those accounts. Use a tenant admin credential to create a business assessment from a saved v2 technical report. Read currency-separated exposure, account priorities, and scenarios under `/v3/tenants/{tenant_id}`. Billing data stays in the private business API. [Tenant setup, endpoint reference, and example](docs/phase-3.md)
 
 ## Onboard a customer
 

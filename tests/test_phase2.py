@@ -4,7 +4,7 @@ from uuid import uuid4
 
 from impact.confidence import ConsumerEvidence
 from impact.intelligence import Signal, evidence_window
-from impact.migrate import BASE_SCHEMA, REPORT_HISTORY
+from impact.migrate import BASE_SCHEMA, MIGRATIONS, REPORT_HISTORY
 from impact.store import EvidenceStore
 from test_api import END, SEEN, observed
 from test_phase1_analysis import contract, operation
@@ -188,7 +188,7 @@ def test_upgrade_preserves_phase1_data_and_indexes_inflight_legacy_writes(databa
         connection.execute("INSERT INTO impact_reports VALUES ('orders', 'saved', '2026-12-15', 2, '{}', '{}')")
         connection.execute("""INSERT INTO impact_report_consumers
                             VALUES ('orders', 'saved', 'change', 'historic', 'observed_in_response', '{}')""")
-    assert store.initialize() == 3
+    assert store.initialize() == len(MIGRATIONS)
     with store._connection() as connection:
         insert_legacy(connection, "during_upgrade", "inflight")
         assert connection.execute("SELECT classification FROM impact_report_consumers").fetchone() == ("observed_in_response",)

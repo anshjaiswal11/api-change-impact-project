@@ -20,6 +20,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import TypeAdapter
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from .business_api import add_business_routes
 from .contract_diff import ContractDiff, DiffUnavailable, InvalidSpec
 from .historical_reports import compare_reports, create_report
 from .intelligence import AnalysisLimit, coverage, evidence_window, inventory, inventory_page, paginate, relationships
@@ -43,8 +44,18 @@ class RequestBodyLimit:
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http" and scope["path"].startswith("/v3/tenants/"):
+            send_response = send
+
+            async def no_store(message):
+                if message["type"] == "http.response.start":
+                    headers = [(name, value) for name, value in message.get("headers", []) if name.lower() != b"cache-control"]
+                    message = {**message, "headers": [*headers, (b"cache-control", b"no-store")]}
+                await send_response(message)
+
+            send = no_store
         if (scope["type"] != "http" or scope["method"] not in ("POST", "PUT", "PATCH")
-                or not scope["path"].startswith(("/v1/", "/v2/"))):
+                or not scope["path"].startswith(("/v1/", "/v2/", "/v3/"))):
             await self.app(scope, receive, send)
             return
         declared = dict(scope["headers"]).get(b"content-length")
@@ -135,7 +146,7 @@ def create_app(
 
     app = FastAPI(
         title="API Change Impact",
-        version="0.5.0",
+        version="0.6.0",
         description="Join OpenAPI changes with service-scoped request, response, and dependency evidence.",
         lifespan=lifespan,
     )
@@ -373,4 +384,5 @@ def create_app(
         deleted, cutoff = store.expire_evidence(service_id, before)
         return {"deleted": deleted, "retained_since": cutoff}
 
+    add_business_routes(app, store, bearer, require_operator, environment_digests)
     return app

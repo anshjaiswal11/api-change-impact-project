@@ -88,7 +88,60 @@ FIELD_INTELLIGENCE = (
     """ALTER TABLE impact_report_consumers_v3 RENAME TO impact_report_consumers""",
 )
 
-MIGRATIONS = (BASE_SCHEMA, REPORT_HISTORY, FIELD_INTELLIGENCE)
+BUSINESS_INTELLIGENCE = (
+    """CREATE TABLE business_tenants (tenant_id TEXT PRIMARY KEY, created_at TEXT NOT NULL)""",
+    """CREATE TABLE business_credentials (
+        tenant_id TEXT NOT NULL REFERENCES business_tenants(tenant_id),
+        role TEXT NOT NULL CHECK (role IN ('admin', 'reader')), digest TEXT NOT NULL UNIQUE,
+        PRIMARY KEY (tenant_id, role)
+    )""",
+    """CREATE TABLE business_services (
+        service_id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL REFERENCES business_tenants(tenant_id),
+        UNIQUE (tenant_id, service_id)
+    )""",
+    """CREATE TABLE business_accounts (
+        tenant_id TEXT NOT NULL REFERENCES business_tenants(tenant_id),
+        customer_id TEXT NOT NULL, external_crm_id TEXT, status TEXT NOT NULL, segment TEXT NOT NULL,
+        currency TEXT, account_json TEXT NOT NULL, PRIMARY KEY (tenant_id, customer_id),
+        UNIQUE (tenant_id, external_crm_id)
+    )""",
+    """CREATE TABLE business_consumer_mappings (
+        tenant_id TEXT NOT NULL, service_id TEXT NOT NULL, environment TEXT NOT NULL,
+        consumer_id TEXT NOT NULL, customer_id TEXT NOT NULL, mapping_json TEXT NOT NULL,
+        PRIMARY KEY (tenant_id, service_id, environment, consumer_id),
+        FOREIGN KEY (tenant_id, service_id) REFERENCES business_services(tenant_id, service_id),
+        FOREIGN KEY (tenant_id, customer_id) REFERENCES business_accounts(tenant_id, customer_id)
+    )""",
+    """CREATE INDEX business_mappings_customer
+        ON business_consumer_mappings (tenant_id, customer_id, service_id, environment, consumer_id)""",
+    """CREATE TABLE business_reports (
+        tenant_id TEXT NOT NULL, report_id TEXT NOT NULL, service_id TEXT NOT NULL, environment TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        header_json TEXT NOT NULL, report_json TEXT NOT NULL, PRIMARY KEY (tenant_id, report_id),
+        FOREIGN KEY (tenant_id, service_id) REFERENCES business_services(tenant_id, service_id)
+    )""",
+    """CREATE INDEX business_reports_recent ON business_reports (tenant_id, created_at DESC, report_id DESC)""",
+    """CREATE INDEX business_reports_service ON business_reports (tenant_id, service_id, created_at DESC, report_id DESC)""",
+    """CREATE INDEX business_reports_scope ON business_reports
+        (tenant_id, service_id, environment, created_at DESC, report_id DESC)""",
+    """CREATE TABLE business_report_accounts (
+        tenant_id TEXT NOT NULL, customer_id TEXT NOT NULL, report_id TEXT NOT NULL,
+        service_id TEXT NOT NULL, created_at TEXT NOT NULL, position INTEGER NOT NULL,
+        exposure TEXT NOT NULL, priority TEXT NOT NULL, impact_json TEXT NOT NULL,
+        PRIMARY KEY (tenant_id, customer_id, report_id),
+        FOREIGN KEY (tenant_id, report_id) REFERENCES business_reports(tenant_id, report_id) ON DELETE CASCADE
+    )""",
+    """CREATE INDEX business_report_accounts_recent
+        ON business_report_accounts (tenant_id, customer_id, created_at DESC, report_id DESC)""",
+    """CREATE UNIQUE INDEX business_report_accounts_report ON business_report_accounts (tenant_id, report_id, position)""",
+    """CREATE TABLE business_audit (
+        tenant_id TEXT NOT NULL REFERENCES business_tenants(tenant_id), event_id TEXT NOT NULL,
+        occurred_at TEXT NOT NULL, event_json TEXT NOT NULL, PRIMARY KEY (tenant_id, event_id)
+    )""",
+    """CREATE INDEX business_audit_recent ON business_audit (tenant_id, occurred_at DESC, event_id DESC)""",
+)
+
+MIGRATIONS = (BASE_SCHEMA, REPORT_HISTORY, FIELD_INTELLIGENCE, BUSINESS_INTELLIGENCE)
 
 
 def _index_evidence(connection, postgres: bool) -> None:

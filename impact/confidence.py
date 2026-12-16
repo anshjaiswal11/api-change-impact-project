@@ -28,6 +28,7 @@ class ConsumerEvidence:
     sources: set[ObservationSource] = field(default_factory=set)
     identities: set[IdentityKind] = field(default_factory=set)
     confirmation_identities: dict[ConfirmationSource, IdentityKind] = field(default_factory=dict)
+    endpoint_confirmations: list[tuple[datetime, str]] = field(default_factory=list)
 
     def observe(
         self, timestamp: datetime, in_window: bool, field_seen: bool, *, captured: bool = True,
@@ -49,6 +50,15 @@ class ConsumerEvidence:
         if last is None or timestamp > last or (timestamp == last and identity < self.confirmation_identities[source]):
             self.confirmations[source] = timestamp
             self.confirmation_identities[source] = identity
+
+    def confirm_endpoint_from_field(
+        self, source: ConfirmationSource, timestamp: datetime, identity: IdentityKind, path: str,
+    ) -> None:
+        self.confirm(source, timestamp, identity)
+        samples = [(when, name) for when, name in self.endpoint_confirmations if name != path or when > timestamp]
+        if all(name != path for _, name in samples):
+            samples.append((timestamp, path))
+        self.endpoint_confirmations = sorted(samples, reverse=True)[:16]
 
     def score(self, window: "EvidenceWindow", active_confirmation: bool) -> EvidenceScore:
         count = self.field_observations_in_window
@@ -101,6 +111,7 @@ class ConsumerEvidence:
             confirmation_freshness=window.freshness(last_confirmation), responses_in_window=self.observations_in_window,
             field_observations_in_window=self.field_observations_in_window,
             field_evidence=detail,
+            endpoint_confirmation_path_sample=[path for when, path in self.endpoint_confirmations if when >= window.fresh_cutoff],
         )
 
 

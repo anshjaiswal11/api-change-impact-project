@@ -24,9 +24,12 @@ class EvidenceScope:
     field: str | None
     telemetry: TelemetryScope
     direction: Direction | None = None
+    confirms_operation: bool = False
 
     @classmethod
     def for_change(cls, change: NormalizedChange, field_level: bool = False) -> "EvidenceScope":
+        if field_level and change.change_type in ("endpoint_removed", "method_removed"):
+            return cls(None, None, "endpoint_only", confirms_operation=True)
         status = change.status_code or ""
         pointer = change.field_path
         if field_level and pointer and pointer.split("/").count("*") > change.metadata.get("array_item_depth", 0):
@@ -90,7 +93,8 @@ def _join_evidence(
             for scope in scopes[(method, path)]:
                 direction = scope.direction or ("response" if scope.field is not None else None)
                 if scope.status not in (None, status) or (
-                    signal.confirmation and not signal.confirms(direction, scope.field, schema_match=scope.direction is not None)
+                    signal.confirmation and not scope.confirms_operation
+                    and not signal.confirms(direction, scope.field, schema_match=scope.direction is not None)
                 ):
                     continue
                 by_consumer = accounts[(method, path, scope)]
@@ -99,9 +103,14 @@ def _join_evidence(
                     if state_count > MAX_CONSUMER_ROWS:
                         raise AnalysisLimit("Too many consumer evidence rows for a synchronous report.")
                     by_consumer[signal.consumer] = ConsumerEvidence()
-                signal.add(
-                    by_consumer[signal.consumer], window, direction, scope.field, schema_match=scope.direction is not None,
-                )
+                account = by_consumer[signal.consumer]
+                if scope.confirms_operation and signal.confirmation and signal.confirmation_schema is not None:
+                    account.confirm_endpoint_from_field(
+                        signal.source, signal.time, signal.identity,
+                        f"{signal.confirmation[0]}:{signal.confirmation_schema}",
+                    )
+                else:
+                    signal.add(account, window, direction, scope.field, schema_match=scope.direction is not None)
 
     findings = []
     consumers = {}
