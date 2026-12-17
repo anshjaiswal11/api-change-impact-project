@@ -18,6 +18,10 @@ on:
         description: Enable Phase 2 field evidence on a compatible staging backend
         type: boolean
         default: false
+      lifecycle:
+        description: Include a lifecycle preview on a Phase 4 staging backend
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -48,6 +52,8 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           API_IMPACT_REPORT_TOKEN: ${{ secrets.API_IMPACT_REPORT_TOKEN }}
           API_IMPACT_URL: ${{ vars.API_IMPACT_URL }}
+          API_IMPACT_LIFECYCLE: ${{ vars.API_IMPACT_LIFECYCLE }}
+          API_IMPACT_REPORT_ENVIRONMENT: ${{ vars.API_IMPACT_REPORT_ENVIRONMENT }}
         run: python3 -I integrations/github/pr_impact.py
       - name: Save and publish the staging v2 impact report
         if: github.event_name == 'workflow_dispatch' && inputs.staging
@@ -55,6 +61,10 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           API_IMPACT_REPORT_MODE: staging-v2
           API_IMPACT_FIELD_LEVEL: ${{ inputs.field_level }}
+          API_IMPACT_LIFECYCLE: ${{ inputs.lifecycle }}
+          API_IMPACT_LIFECYCLE_TENANT: ${{ vars.API_IMPACT_LIFECYCLE_TENANT }}
+          API_IMPACT_LIFECYCLE_TENANT_TOKEN: ${{ secrets.API_IMPACT_LIFECYCLE_TENANT_TOKEN }}
+          API_IMPACT_LIFECYCLE_SHARE_REVENUE: ${{ vars.API_IMPACT_LIFECYCLE_SHARE_REVENUE }}
           API_IMPACT_REPORT_ENVIRONMENT: ${{ vars.API_IMPACT_REPORT_ENVIRONMENT }}
           API_IMPACT_REPORT_TOKEN: ${{ secrets.API_IMPACT_STAGING_REPORT_TOKEN }}
           API_IMPACT_URL: ${{ vars.API_IMPACT_STAGING_URL }}

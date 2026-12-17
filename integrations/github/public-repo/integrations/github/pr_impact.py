@@ -153,7 +153,9 @@ class MergeSource:
     ) -> tuple[dict, dict, str] | None:
         environment = {
             name: value for name, value in os.environ.items()
-            if not name.startswith("GIT_") and name not in {"GITHUB_TOKEN", "API_IMPACT_REPORT_TOKEN"}
+            if not name.startswith("GIT_") and name not in {
+                "GITHUB_TOKEN", "API_IMPACT_REPORT_TOKEN", "API_IMPACT_LIFECYCLE_TENANT_TOKEN",
+            }
         }
         environment.update(
             GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_TERMINAL_PROMPT="0",
@@ -374,9 +376,51 @@ def render_staging_comment(
     return "\n".join(lines)
 
 
+def lifecycle_lines(
+    findings: list[dict], private_reports: dict[str, dict], share_revenue: bool,
+) -> str:
+    if not findings:
+        return ""
+    lines = ["", "", "### Deprecation and migration preview", "Advisory review of the proposed contract."]
+    for row in findings[:8]:
+        change = row["change"]
+        subject = change["component"]
+        location = " ".join(filter(None, (subject.get("method"), subject.get("path_template"), subject.get("pointer"))))
+        lines.extend([
+            "", f"- {_code(change['event'])} · {_code(location or subject['kind'])} · Version {_code(subject['api_version'])}",
+            f"  - Confirmed consumers {int(row['confirmed'])} · Observed {int(row['observed'])}"
+            f" · Unknown {int(row['unknown'])} · No recent evidence {int(row['no_recent_evidence'])}",
+            f"  - Tracked migrations outstanding {int(row['outstanding_migrations'])}"
+            f" · Readiness {_code(row.get('readiness') or 'no saved assessment')}",
+            f"  - {_code(row['action'])}",
+        ])
+        if change.get("sunset_on"):
+            lines.append(f"  - Sunset {_code(change['sunset_on'])}")
+        if change.get("previous_sunset_on"):
+            lines.append(f"  - Previous sunset {_code(change['previous_sunset_on'])}")
+        if change.get("documentation_url"):
+            lines.append(f"  - Migration documentation {_code(change['documentation_url'], 300)}")
+        private = private_reports.get(row.get("deprecation_id"))
+        if private:
+            lines.append(f"  - Saved assessment covers {int(private['affected_customers'])} accounts;"
+                         f" {int(private['customers_outstanding'])} have outstanding work.")
+            if share_revenue and private.get("revenue"):
+                for currency in private["revenue"]["currencies"][:8]:
+                    lines.append(
+                        f"  - {_code(currency['currency'])} MRR exposure · Confirmed {_code(currency['confirmed']['mrr'])}"
+                        f" · Observed {_code(currency['potential']['mrr'])} · Unknown {_code(currency['unknown']['mrr'])}"
+                    )
+                lines.append("  - Amounts come from the saved assessment and represent exposure estimates.")
+    if len(findings) > 8:
+        lines.append(f"\n{len(findings) - 8} additional lifecycle changes are available through the preview API.")
+    return "\n".join(lines)
+
+
 def run(
     pull_request: PullRequest, impact: JsonApi, source: MergeSource, service: str, spec_path: str, lookback_days: int,
     *, staging_v2: bool = False, field_environment: str | None = None,
+    lifecycle_environment: str | None = None, lifecycle_tenant: str | None = None,
+    lifecycle_reader: JsonApi | None = None, share_revenue: bool = False,
 ) -> int:
     pull = pull_request.get()
     if pull.get("state") != "open":
@@ -385,6 +429,7 @@ def run(
     revision = PullRevision.from_response(pull)
     report = None
     error = None
+    lifecycle = []
     try:
         specs = source.read_specs(pull_request, pull, revision, spec_path)
         if specs is None:
@@ -409,6 +454,16 @@ def run(
                 or (field_environment and report.get("environment") != field_environment)
             ):
                 raise WorkflowError("The staging report did not match the verified service and merge revision.")
+            if lifecycle_environment:
+                response = impact.request("POST", f"/v2/services/{service}/lifecycle-preview", {
+                    "baseline": baseline, "candidate": candidate, "environment": lifecycle_environment,
+                    "baseline_git_sha": revision.base_sha, "candidate_git_sha": merge_sha,
+                })
+                if not isinstance(response, dict) or not isinstance(response.get("findings"), list) or (
+                    response.get("baseline_git_sha") != revision.base_sha or response.get("candidate_git_sha") != merge_sha
+                ):
+                    raise WorkflowError("The lifecycle preview did not match the verified merge revision.")
+                lifecycle = response["findings"]
     except WorkflowError as exc:
         error = str(exc)
 
@@ -444,6 +499,29 @@ def run(
             body = render_staging_comment(marker, revision, report, error, affected)
         else:
             body = render_comment(marker, revision, report, error, show_ids)
+        if lifecycle and not error:
+            private = {}
+            if staging_v2 and lifecycle_reader and lifecycle_tenant and revision.same_repository:
+                repository = pull_request.api.request("GET", pull_request.repo_path)
+                if repository.get("visibility") == "private":
+                    for finding in lifecycle[:8]:
+                        record_id = finding.get("deprecation_id")
+                        if not record_id or record_id in private:
+                            continue
+                        identifier = str(UUID(record_id))
+                        try:
+                            snapshot = lifecycle_reader.request("GET", f"/v3/tenants/{lifecycle_tenant}/lifecycle/sunset-readiness/{identifier}")
+                        except RequestFailure as exc:
+                            if exc.status == 404:
+                                continue
+                            raise
+                        record = snapshot["deprecation"]
+                        if (record["tenant_id"], record["service_id"], record["environment"], record["deprecation_id"]) != (
+                            lifecycle_tenant, service, lifecycle_environment, identifier,
+                        ):
+                            raise WorkflowError("Lifecycle readiness did not match the verified service scope.")
+                        private[record_id] = snapshot
+            body += lifecycle_lines(lifecycle, private, share_revenue)
     except (KeyError, AttributeError, TypeError, ValueError, WorkflowError):
         error = "The impact backend returned an invalid report."
         body = (
@@ -501,6 +579,11 @@ def main() -> int:
             field_environment = os.environ.get("API_IMPACT_REPORT_ENVIRONMENT") or "production"
             if not re.fullmatch(r"[a-z][a-z0-9_-]{0,31}", field_environment):
                 raise WorkflowError("Set a valid API_IMPACT_REPORT_ENVIRONMENT.")
+        lifecycle_environment = None
+        if os.environ.get("API_IMPACT_LIFECYCLE") == "true":
+            lifecycle_environment = os.environ.get("API_IMPACT_REPORT_ENVIRONMENT") or "production"
+            if not re.fullmatch(r"[a-z][a-z0-9_-]{0,31}", lifecycle_environment):
+                raise WorkflowError("Set a valid API_IMPACT_REPORT_ENVIRONMENT.")
         number_value = event.get("number") or (event.get("inputs") or {}).get("pull_request", "")
         repository = os.environ["GITHUB_REPOSITORY"]
         service = os.environ.get("API_IMPACT_SERVICE_ID", "")
@@ -519,6 +602,13 @@ def main() -> int:
 
         github = JsonApi(_https_url("GITHUB_API_URL"), os.environ["GITHUB_TOKEN"], "GitHub", github=True)
         impact = JsonApi(_https_url("API_IMPACT_URL"), os.environ["API_IMPACT_REPORT_TOKEN"], "the impact backend")
+        tenant = os.environ.get("API_IMPACT_LIFECYCLE_TENANT") or ""
+        reader_token = os.environ.get("API_IMPACT_LIFECYCLE_TENANT_TOKEN") or ""
+        lifecycle_reader = None
+        if staging_v2 and lifecycle_environment and reader_token:
+            if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", tenant):
+                raise WorkflowError("Set a valid API_IMPACT_LIFECYCLE_TENANT.")
+            lifecycle_reader = JsonApi(impact.base_url, reader_token, "the private impact backend")
         if event.get("workflow_run") is not None:
             number_value = workflow_run_pr(github, repository, event["workflow_run"])
             if number_value is None:
@@ -529,7 +619,9 @@ def main() -> int:
         source = MergeSource(f"{_https_url('GITHUB_SERVER_URL')}/{repository}.git", os.environ["GITHUB_TOKEN"])
         return run(
             PullRequest(github, repository, int(number_value)), impact, source, service, spec, lookback,
-            staging_v2=staging_v2, field_environment=field_environment,
+            staging_v2=staging_v2, field_environment=field_environment, lifecycle_environment=lifecycle_environment,
+            lifecycle_tenant=tenant, lifecycle_reader=lifecycle_reader,
+            share_revenue=os.environ.get("API_IMPACT_LIFECYCLE_SHARE_REVENUE") == "true",
         )
     except WorkflowError as exc:
         print(str(exc), file=sys.stderr)

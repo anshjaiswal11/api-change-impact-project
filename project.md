@@ -28,6 +28,12 @@ Phase 3 connects explicitly mapped customer accounts and manual billing inputs t
 
 Live billing providers and authorized pilot billing imports are future rollout work. The engineering milestone alone does not advance the product beyond the PDF's Pilot stage. [Phase 3 architecture, methodology, and security](docs/phase-3.md)
 
+## Phase 4 API lifecycle management
+
+Phase 4 adds a tenant-scoped lifecycle inventory for API versions, endpoints, parameters, response fields, headers, and schema components. Teams can compare deprecation declarations, attach migration plans, and track consumers from reported completion through positive replacement verification. Saved sunset assessments combine evidence, progress, and optional frozen Phase 3 currency exposure.
+
+The trusted GitHub workflow can show a read-only lifecycle preview. The notification outbox supports in-app records and delivery adapter interfaces. Live pilot verification, operational scheduling, and provider-backed email or webhook delivery remain rollout work. [Phase 4 architecture, API, and readiness rules](docs/phase-4.md)
+
 ## What this project does
 
 API Change Impact helps B2B software teams review API changes before they merge. A contract comparison can flag a removed field or a changed type. This project connects that change to evidence from deployed APIs so the reviewer can see which integrations received the field, which have a confirmed dependency, and where the team needs more evidence.

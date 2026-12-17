@@ -19,6 +19,8 @@ from .business_models import (
     Segment, TenantCredentials,
 )
 from .business_store import BusinessConflict, BusinessLimit, BusinessNotFound, BusinessStore
+from .contract_diff import ContractDiff
+from .lifecycle_api import add_lifecycle_routes
 from .models import Environment, IsoTimestamp, OpaqueId
 from .store import EvidenceStore
 
@@ -30,6 +32,7 @@ MappingCursor = Annotated[str | None, Query(pattern=r"^[A-Za-z0-9_-]{1,64}/[a-z]
 
 def add_business_routes(
     app: FastAPI, evidence: EvidenceStore, bearer: HTTPBearer, require_operator, environment_digests: set[str],
+    diff: ContractDiff,
 ) -> None:
     store = BusinessStore(evidence)
     router = APIRouter(prefix="/v3/tenants/{tenant_id}", tags=["Business intelligence"])
@@ -191,4 +194,5 @@ def add_business_routes(
             raise BusinessLimit("The retention cutoff cannot be in the future.")
         return {"deleted": store.prune_reports(tenant_id, before)}
 
+    add_lifecycle_routes(router, evidence, diff, role, admin)
     app.include_router(router)
