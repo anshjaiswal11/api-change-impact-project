@@ -4,6 +4,7 @@ from collections.abc import Mapping, Sequence
 from contextlib import asynccontextmanager, suppress
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
+from random import random
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -11,17 +12,28 @@ import httpx2
 from fastapi import Request, Response
 from fastapi.routing import APIRoute
 from pydantic import TypeAdapter, ValidationError
+from starlette.datastructures import Headers
+from starlette.types import Receive, Scope, Send
 
-from .models import JsonPointer, Method, OpaqueId, ResponseObservation, Route, Status
+from .models import (
+    Environment, InteractionObservation, IsoTimestamp, JsonPointer, Method, ObservedField, OpaqueId,
+    ResponseObservation, Route, Status, approve_pointer,
+)
 
 
 CaptureRules = Mapping[tuple[str, str, int], Sequence[str]]
 _rule_key = TypeAdapter(tuple[Method, Route, Status])
+_request_key = TypeAdapter(tuple[Method, Route])
 _field_list = TypeAdapter(list[JsonPointer])
 _consumer_id = TypeAdapter(OpaqueId)
 _RETRY_DELAYS = (0, 0.25, 1)
 _BATCH_SIZE = 50
 _SHUTDOWN_GRACE = 5
+_CAPTURE_KEY = "api_impact.capture"
+_TRAVERSAL_BUDGET = 8192
+
+Observation = ResponseObservation | InteractionObservation
+PointerRule = list[tuple[str, tuple[str, ...]]]
 
 
 def _contains(document: dict, path: tuple[str, ...]) -> bool:
@@ -31,6 +43,75 @@ def _contains(document: dict, path: tuple[str, ...]) -> bool:
             return False
         node = node[segment]
     return True
+
+
+class CaptureBudget(ValueError):
+    pass
+
+
+def _compile(pointers: Sequence[str], enhanced: bool) -> PointerRule:
+    fields = sorted(set(_field_list.validate_python(list(pointers))))
+    if len(fields) > 256:
+        raise ValueError("Configure at most 256 field pointers per rule.")
+    if enhanced:
+        for pointer in fields:
+            approve_pointer(pointer)
+            if pointer.count("/") > 64:
+                raise ValueError("Field pointers may have at most 64 segments.")
+    return [(item, tuple(part.replace("~1", "/").replace("~0", "~") for part in item[1:].split("/"))) for item in fields]
+
+
+def _field_matches(body: bytes | bytearray | memoryview, rules: PointerRule) -> list[ObservedField] | None:
+    visits = 0
+
+    def walk(node, pointer: tuple[str, ...], offset: int, arrays: tuple[int, ...]) -> tuple[int, ...] | None:
+        nonlocal visits
+        visits += 1
+        if visits > _TRAVERSAL_BUDGET:
+            raise CaptureBudget
+        if offset == len(pointer):
+            return arrays
+        name = pointer[offset]
+        if isinstance(node, dict) and name != "*" and name in node:
+            return walk(node[name], pointer, offset + 1, arrays)
+        if isinstance(node, list):
+            positions = (*arrays, offset)
+            if name == "*":
+                for item in node:
+                    match = walk(item, pointer, offset + 1, positions)
+                    if match is not None:
+                        return match
+            elif len(name) <= 9 and name.isascii() and name.isdecimal():
+                index = int(name)
+                if str(index) == name and index < len(node):
+                    return walk(node[index], pointer, offset + 1, positions)
+        return None
+
+    try:
+        document = json.loads(bytes(body))
+        if not isinstance(document, (dict, list)):
+            return None
+        fields = []
+        for path, segments in rules:
+            match = walk(document, segments, 0, ())
+            if match is not None:
+                fields.append(ObservedField(path=path, array_positions=list(match)))
+        return fields
+    except (ValueError, RecursionError):
+        return None
+
+
+def _json_headers(headers: Headers) -> bool:
+    return (headers.get("content-type", "").split(";", 1)[0].strip().lower() == "application/json"
+            and headers.get("content-encoding", "identity").strip().lower() == "identity")
+
+
+@dataclass
+class _RequestCapture:
+    rule: PointerRule
+    body: bytearray
+    capture: bool = True
+    complete: bool = False
 
 
 @dataclass
@@ -54,6 +135,12 @@ class FastAPICollector:
         rules: CaptureRules,
         queue_size: int = 1024,
         max_body_bytes: int = 256 * 1024,
+        request_rules: Mapping[tuple[str, str], Sequence[str]] | None = None,
+        environment: str | None = None,
+        identity_kind: str = "pseudonymous",
+        sample_rate: float = 1.0,
+        observe_from: datetime | None = None,
+        observe_until: datetime | None = None,
     ):
         service_id = _consumer_id.validate_python(service_id)
         url = urlsplit(impact_url)
@@ -66,23 +153,37 @@ class FastAPICollector:
             raise ValueError("Set ingest_token to at least 16 visible ASCII characters.")
         if queue_size < 1 or max_body_bytes < 1:
             raise ValueError("queue_size and max_body_bytes must be positive.")
+        if not 0 <= sample_rate <= 1:
+            raise ValueError("Set sample_rate between zero and one.")
+        if environment is not None:
+            environment = TypeAdapter(Environment).validate_python(environment)
+        if environment == "legacy" or (request_rules and environment is None):
+            raise ValueError("Configure a non-legacy environment to capture interaction evidence.")
+        if environment is not None and max_body_bytes > 1024 * 1024:
+            raise ValueError("Interaction capture supports up to 1 MiB per body.")
+        if identity_kind not in {"pseudonymous", "application_account"}:
+            raise ValueError("Set identity_kind to pseudonymous or application_account.")
+        parse_timestamp = TypeAdapter(IsoTimestamp)
+        start = parse_timestamp.validate_python(observe_from) if observe_from is not None else None
+        end = parse_timestamp.validate_python(observe_until) if observe_until is not None else None
+        if start and end and start >= end:
+            raise ValueError("The observation window must end after it starts.")
 
-        self._url = f"{impact_url.rstrip('/')}/v1/services/{service_id}/evidence"
+        self._environment = environment
+        version = "v2" if environment is not None else "v1"
+        self._url = f"{impact_url.rstrip('/')}/{version}/services/{service_id}/evidence"
         self._token = ingest_token
+        self._identity_kind = identity_kind
+        self._sample_rate = sample_rate
+        self._observe_from = start
+        self._observe_until = end
         self._queue_size = queue_size
         self._max_body_bytes = max_body_bytes
-        self._queue: asyncio.Queue[ResponseObservation] | None = None
+        self._active_captures = 0
+        self._queue: asyncio.Queue[Observation] | None = None
         self._stats = _Stats()
-        self._rules = {}
-        for key, pointers in rules.items():
-            response = _rule_key.validate_python(key)
-            fields = sorted(set(_field_list.validate_python(pointers)))
-            if len(fields) > 256:
-                raise ValueError("Configure at most 256 field pointers per response.")
-            self._rules[response] = [
-                (pointer, tuple(segment.replace("~1", "/").replace("~0", "~") for segment in pointer[1:].split("/")))
-                for pointer in fields
-            ]
+        self._rules = {_rule_key.validate_python(key): _compile(pointers, environment is not None) for key, pointers in rules.items()}
+        self._request_rules = {_request_key.validate_python(key): _compile(pointers, True) for key, pointers in (request_rules or {}).items()}
 
     def stats(self) -> dict[str, int]:
         return asdict(self._stats)
@@ -98,6 +199,38 @@ class FastAPICollector:
         collector = self
 
         class ObservedRoute(base):
+            async def handle(self, scope: Scope, receive: Receive, send: Send) -> None:
+                if collector._environment is None or collector._queue is None:
+                    await super().handle(scope, receive, send)
+                    return
+                rule = collector._request_rules.get((scope["method"], self.path_format))
+                timestamp = collector._timestamp()
+                capture = None
+                if (timestamp and rule is not None and collector._active_captures < min(32, collector._queue_size)
+                        and not collector._queue.full() and _json_headers(Headers(scope=scope))):
+                    capture = _RequestCapture(rule, bytearray())
+                    collector._active_captures += 1
+                scope[_CAPTURE_KEY] = (timestamp, capture)
+
+                async def capture_receive():
+                    message = await receive()
+                    if message["type"] == "http.request" and capture.capture:
+                        chunk = message.get("body", b"")
+                        if len(capture.body) + len(chunk) <= collector._max_body_bytes:
+                            capture.body.extend(chunk)
+                            capture.complete = not message.get("more_body", False)
+                        else:
+                            capture.capture = False
+                            capture.body.clear()
+                    return message
+
+                try:
+                    await super().handle(scope, capture_receive if timestamp and capture else receive, send)
+                finally:
+                    scope.pop(_CAPTURE_KEY, None)
+                    if capture is not None:
+                        collector._active_captures -= 1
+
             def get_route_handler(self):
                 handle = super().get_route_handler()
 
@@ -110,10 +243,22 @@ class FastAPICollector:
 
         return ObservedRoute
 
+    def _timestamp(self) -> datetime | None:
+        now = datetime.now(timezone.utc)
+        if (self._observe_from and now < self._observe_from) or (self._observe_until and now >= self._observe_until):
+            return None
+        if self._sample_rate < 1 and random() >= self._sample_rate:
+            return None
+        return now
+
     def _observe(self, request: Request, path_template: str, response: Response) -> None:
         queue = self._queue
         rule = self._rules.get((request.method, path_template, response.status_code))
-        if queue is None or rule is None:
+        enhanced = self._environment is not None
+        if queue is None or (not enhanced and rule is None):
+            return
+        timestamp, capture = request.scope.get(_CAPTURE_KEY, (None, None)) if enhanced else (self._timestamp(), None)
+        if timestamp is None or (rule is None and capture is None) or not 200 <= response.status_code <= 299:
             return
 
         try:
@@ -126,13 +271,23 @@ class FastAPICollector:
             self._stats.dropped += 1
             return
 
-        media_type = response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
-        encoding = response.headers.get("content-encoding", "identity").strip().lower()
         body = getattr(response, "body", None)
-        if (
-            media_type != "application/json" or encoding != "identity"
-            or not isinstance(body, (bytes, memoryview)) or len(body) > self._max_body_bytes
-        ):
+        inspect_response = _json_headers(response.headers) and isinstance(body, (bytes, memoryview)) and len(body) <= self._max_body_bytes
+        if enhanced:
+            request_fields = _field_matches(capture.body, capture.rule) if capture and capture.complete and capture.capture else None
+            response_fields = _field_matches(body, rule) if inspect_response and rule is not None else None
+            if request_fields is None and response_fields is None:
+                self._stats.skipped_response += 1
+                return
+            queue.put_nowait(InteractionObservation(
+                kind="interaction_seen", event_id=uuid4(), consumer_id=consumer_id, observed_at=timestamp,
+                method=request.method, path_template=path_template, status_code=response.status_code,
+                environment=self._environment, identity_kind=self._identity_kind, source="fastapi",
+                request_fields=request_fields, response_fields=response_fields,
+            ))
+            self._stats.queued += 1
+            return
+        if not inspect_response:
             self._stats.skipped_response += 1
             return
 
@@ -149,7 +304,7 @@ class FastAPICollector:
             kind="response_seen",
             event_id=uuid4(),
             consumer_id=consumer_id,
-            observed_at=datetime.now(timezone.utc),
+            observed_at=timestamp,
             method=request.method,
             path_template=path_template,
             status_code=response.status_code,
@@ -189,7 +344,7 @@ class FastAPICollector:
                         queue.task_done()
                         self._stats.dropped += 1
 
-    async def _deliver(self, queue: asyncio.Queue[ResponseObservation], client: httpx2.AsyncClient) -> None:
+    async def _deliver(self, queue: asyncio.Queue[Observation], client: httpx2.AsyncClient) -> None:
         while True:
             batch = [await queue.get()]
             while len(batch) < _BATCH_SIZE and not queue.empty():
@@ -205,7 +360,7 @@ class FastAPICollector:
                 for _ in batch:
                     queue.task_done()
 
-    async def _send(self, client: httpx2.AsyncClient, batch: Sequence[ResponseObservation]) -> bool:
+    async def _send(self, client: httpx2.AsyncClient, batch: Sequence[Observation]) -> bool:
         payload = {"events": [event.model_dump(mode="json") for event in batch]}
         for delay in _RETRY_DELAYS:
             if delay:

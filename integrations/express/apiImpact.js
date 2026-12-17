@@ -2,6 +2,41 @@ const { createHmac, randomUUID, timingSafeEqual } = require('node:crypto');
 const { waitUntil } = require('@vercel/functions');
 
 const evidenceOrigin = 'https://api-change-impact.vercel.app';
+const blocked = new Set([
+  'authorization', 'authentication', 'proxyauthorization', 'cookie', 'setcookie', 'password',
+  'passwd', 'passphrase', 'secret', 'clientsecret', 'privatekey', 'apikey', 'token', 'accesstoken',
+  'refreshtoken', 'idtoken', 'credentials', 'credential', 'sessiontoken',
+]);
+
+function deliver(maxPending) {
+  let pending = 0;
+  return (url, token, event) => {
+    if (pending >= maxPending) return;
+    pending += 1;
+    const body = JSON.stringify({ events: [event] });
+    const task = (async () => {
+      for (const delay of [0, 150, 500]) {
+        if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+        try {
+          const result = await fetch(url, {
+            method: 'POST',
+            headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+            body,
+            redirect: 'manual',
+            signal: AbortSignal.timeout(2500),
+          });
+          await result.body?.cancel().catch(() => {});
+          if (result.ok) return;
+          if (result.status < 500 && result.status !== 429 && result.status !== 408) break;
+        } catch {
+          // Transient delivery failures get a bounded retry with the original event ID.
+        }
+      }
+      console.warn('API impact delivery failed');
+    })().finally(() => { pending -= 1; });
+    waitUntil(task);
+  };
+}
 
 function containsField(body, segments) {
   let current = body;
@@ -16,6 +51,7 @@ function containsField(body, segments) {
 
 function observeJson(path, fields, identity) {
   const segments = fields.map((field) => field.slice(1).split('/'));
+  const send = deliver(64);
   return (request, response, next) => {
     const service = process.env.API_IMPACT_SERVICE_ID;
     const token = process.env.API_IMPACT_INGEST_TOKEN;
@@ -37,17 +73,7 @@ function observeJson(path, fields, identity) {
             status_code: 200,
             fields: fields.filter((_field, index) => containsField(body, segments[index])),
           };
-          const delivery = fetch(evidenceOrigin + '/v1/services/' + service + '/evidence', {
-            method: 'POST',
-            headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
-            body: JSON.stringify({ events: [event] }),
-            redirect: 'error',
-            signal: AbortSignal.timeout(2500),
-          }).then(async (result) => {
-            if (!result.ok) console.warn('API impact delivery returned HTTP ' + result.status);
-            await result.body?.cancel();
-          }).catch(() => console.warn('API impact delivery failed'));
-          waitUntil(delivery);
+          send(evidenceOrigin + '/v1/services/' + service + '/evidence', token, event);
         }
       } catch {
         // Observation failures must leave customer responses intact.
@@ -58,13 +84,15 @@ function observeJson(path, fields, identity) {
   };
 }
 
+function pseudonymousAccount(request, accountId, bounded = false) {
+  const key = process.env.API_IMPACT_IDENTITY_KEY;
+  const account = accountId(request);
+  if (!key || !account || (bounded && (typeof account !== 'string' || account.length > 1024))) return undefined;
+  return 'acct_' + createHmac('sha256', key).update(account).digest('hex').slice(0, 40);
+}
+
 function observeAccountJson(path, fields, accountId) {
-  return observeJson(path, fields, (request) => {
-    const key = process.env.API_IMPACT_IDENTITY_KEY;
-    const account = accountId(request);
-    if (!key || !account) return undefined;
-    return 'acct_' + createHmac('sha256', key).update(account).digest('hex').slice(0, 40);
-  });
+  return observeJson(path, fields, (request) => pseudonymousAccount(request, accountId));
 }
 
 function observeProbeJson(path, fields) {
@@ -76,4 +104,116 @@ function observeProbeJson(path, fields) {
   });
 }
 
-module.exports = { observeAccountJson, observeProbeJson };
+function compile(fields) {
+  if (fields === undefined) return null;
+  if (!Array.isArray(fields) || fields.length > 256) throw new Error('Configure up to 256 field pointers.');
+  return [...new Set(fields)].map((path) => {
+    if (typeof path !== 'string' || path.length > 512 || !/^\/(?:[^~\x00-\x1f]|~[01])*$/u.test(path)) {
+      throw new Error('Fields must be JSON Pointers.');
+    }
+    const parts = path.slice(1).split('/').map((item) => item.replace(/~1/g, '/').replace(/~0/g, '~'));
+    if (parts.length > 64 || parts.some((item) => blocked.has(item.toLowerCase().replace(/[^a-z0-9]/g, '')))) {
+      throw new Error('A configured field is too deep or points to credential material.');
+    }
+    return { path, parts };
+  });
+}
+
+function fieldMatches(body, rules) {
+  if (rules === null || !body || typeof body !== 'object') return null;
+  let budget = 8192;
+  function walk(node, path, offset, arrays) {
+    if (--budget < 0) throw new Error('Observation traversal budget exhausted.');
+    if (offset === path.length) return arrays;
+    if (!node || typeof node !== 'object') return null;
+    const name = path[offset];
+    const inspect = (key, positions) => {
+      const property = Object.getOwnPropertyDescriptor(node, key);
+      return property && Object.hasOwn(property, 'value') && property.value !== undefined
+        ? walk(property.value, path, offset + 1, positions)
+        : null;
+    };
+    if (!Array.isArray(node)) return name === '*' ? null : inspect(name, arrays);
+    const positions = [...arrays, offset];
+    if (name !== '*') return /^(0|[1-9][0-9]{0,8})$/.test(name) ? inspect(name, positions) : null;
+    for (let index = 0; index < node.length; index += 1) {
+      if (--budget < 0) throw new Error('Observation traversal budget exhausted.');
+      const match = inspect(index, positions);
+      if (match) return match;
+    }
+    return null;
+  }
+  try {
+    const fields = [];
+    for (const rule of rules) {
+      const positions = walk(body, rule.parts, 0, []);
+      if (positions) fields.push({ path: rule.path, array_positions: positions });
+    }
+    return fields;
+  } catch {
+    return null;
+  }
+}
+
+function windowBound(value, fallback) {
+  if (value === undefined) return fallback;
+  if (value instanceof Date) return value.getTime();
+  return typeof value === 'string' && /(?:Z|[+-]\d\d:\d\d)$/i.test(value) ? Date.parse(value) : NaN;
+}
+
+function observeInteractionJson({
+  path, method = 'GET', status = 200, accountId, environment,
+  requestFields, responseFields, sampleRate = 1, observeFrom, observeUntil,
+  impactUrl = evidenceOrigin, maxPending = 64,
+}) {
+  const endpoint = new URL(impactUrl);
+  const requestRules = compile(requestFields);
+  const responseRules = compile(responseFields);
+  const start = windowBound(observeFrom, -Infinity);
+  const end = windowBound(observeUntil, Infinity);
+  if ((endpoint.protocol !== 'https:' && !(
+    endpoint.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(endpoint.hostname)
+  )) || endpoint.username || endpoint.password || endpoint.search || endpoint.hash
+      || typeof environment !== 'string' || !/^[a-z][a-z0-9_-]{0,31}$/.test(environment) || environment === 'legacy'
+      || typeof path !== 'string' || !/^\/[^\s?#\x00-\x1f\x7f]*$/.test(path) || path.length > 512
+      || !/^(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|TRACE)$/.test(method)
+      || !Number.isInteger(status) || status < 200 || status > 299 || typeof accountId !== 'function'
+      || (requestRules === null && responseRules === null) || !Number.isFinite(sampleRate) || sampleRate < 0 || sampleRate > 1
+      || !(start < end) || !Number.isInteger(maxPending) || maxPending < 1 || maxPending > 128) {
+    throw new Error('Invalid API impact interaction configuration.');
+  }
+  const origin = endpoint.href.replace(/\/$/, '');
+  const send = deliver(maxPending);
+  return (request, response, next) => {
+    const service = process.env.API_IMPACT_SERVICE_ID;
+    const token = process.env.API_IMPACT_INGEST_TOKEN;
+    const now = Date.now();
+    if (!service || !/^[A-Za-z0-9_-]{1,64}$/.test(service) || !token || request.method !== method
+        || now < start || now >= end || Math.random() >= sampleRate) return next();
+    const original = response.json.bind(response);
+    response.json = (body) => {
+      try {
+        const consumer = response.statusCode === status && pseudonymousAccount(request, accountId, true);
+        if (consumer) {
+          const isJson = request.get('content-type')?.split(';')[0].trim().toLowerCase() === 'application/json';
+          const encoding = request.get('content-encoding')?.trim().toLowerCase() || 'identity';
+          const sent = isJson && encoding === 'identity' ? fieldMatches(request.body, requestRules) : null;
+          const received = fieldMatches(body, responseRules);
+          if (sent !== null || received !== null) {
+            send(origin + '/v2/services/' + service + '/evidence', token, {
+              event_id: randomUUID(), kind: 'interaction_seen', observed_at: new Date(now).toISOString(),
+              consumer_id: consumer, environment, identity_kind: 'pseudonymous', source: 'express',
+              method, path_template: path, status_code: status, request_fields: sent, response_fields: received,
+            });
+          }
+        }
+      } catch {
+        // Observation failures leave application behavior intact.
+      }
+      return original(body);
+    };
+    return next();
+  };
+}
+
+module.exports = { observeAccountJson, observeProbeJson, observeInteractionJson };

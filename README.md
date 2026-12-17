@@ -1,10 +1,18 @@
 # API Change Impact
 
-A backend for release reviewers who need to know which customer integrations a REST API change could affect. It compares two bundled OpenAPI specs with oasdiff, then joins response-field changes to evidence stored in SQLite. Version 3 adds a GitHub pull request comment backed by the same live evidence collected by the FastAPI integration.
+A backend for release reviewers who need to know which customer integrations a REST API change could affect. It compares bundled OpenAPI specifications with oasdiff and joins findings to privacy-conscious evidence in PostgreSQL or SQLite. Phase 2 adds request-field tracking and array-aware response evidence. Phase 3 adds private, tenant-scoped customer and revenue exposure assessments.
 
-[Project overview and roadmap status](project.md)
+[Project overview and roadmap status](project.md) · [Phase 1 architecture and rollout](docs/phase-1.md) · [Phase 2 collector, API, and migration guide](docs/phase-2.md) · [Phase 3 business impact guide](docs/phase-3.md)
 
 The hosted backend source is at the repository root. The separate [live Orders demo](demos/live-orders/README.md) can be deployed from its own directory. [Express and public GitHub pilot integrations](integrations/README.md) are included as reference code.
+
+## Use Phase 2 field intelligence
+
+Set a non-legacy `environment` on the FastAPI collector or configure the Express `observeInteractionJson` middleware. Enable specific request and response JSON Pointer allowlists after establishing a trusted account identity. Use `GET /v2/services/{service_id}/consumers`, `/fields/consumers`, and `/coverage` to inspect the resulting evidence. Send `field_level: true` and the matching environment to the existing v2 report POST to save a field-level report. [Configuration, evidence formats, and endpoint details](docs/phase-2.md)
+
+## Use Phase 3 business impact
+
+Run migration 4, provision a tenant and its service assignments, and import customer accounts through validated JSON or CSV. Explicitly map opaque consumer IDs to those accounts. Use a tenant admin credential to create a business assessment from a saved v2 technical report. Read currency-separated exposure, account priorities, and scenarios under `/v3/tenants/{tenant_id}`. Billing data stays in the private business API. [Tenant setup, endpoint reference, and example](docs/phase-3.md)
 
 ## Onboard a customer
 
@@ -35,7 +43,7 @@ Newly issued services use persistent PostgreSQL credentials in the hosted backen
 
 Open a pull request that removes a response field or changes its type. The action compares the current target revision with GitHub's test merge and verifies its parent commits. It writes one advisory comment per service and updates that comment when the PR changes. The comment shows confirmed dependencies, accounts observed receiving the field, and accounts with unknown dependency. It shows opaque account IDs for private, same-repository PRs and counts for public, internal, and fork PRs. Use **Actions → API customer impact → Run workflow** with an open PR number to refresh after new evidence arrives or the target branch advances. [GitHub test merge behavior](https://docs.github.com/en/rest/pulls/pulls#get-a-pull-request) · [GitHub PR comments](https://docs.github.com/en/rest/issues/comments)
 
-The workflow runs code from the trusted workflow revision. It fetches the test merge into a temporary bare Git repository and reads only the configured OpenAPI file as JSON data. It needs repository contents read and pull requests write. Customer impact remains advisory. A missing or stale merge preview produces an unavailable report for the analyzed revision. Reviewers can identify that revision from the base and head SHAs in the comment. [GitHub workflow security guidance](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target)
+The workflow runs code from the trusted workflow revision. It fetches the test merge into a temporary bare Git repository and reads only the configured OpenAPI file as JSON data. It needs repository contents read and pull requests write. Automatic runs in this repository start once a backend URL or service ID is set. Manual runs validate the full configuration. Customer impact remains advisory. A missing or stale merge preview produces an unavailable report for the analyzed revision. Reviewers can identify that revision from the base and head SHAs in the comment. [GitHub workflow security guidance](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target)
 
 ## Run locally
 
@@ -49,6 +57,7 @@ py -3 -m venv .venv
 $env:OASDIFF_BIN = 'C:\path\to\oasdiff.exe'
 $env:API_IMPACT_TOKEN = 'local-demo-token-2026'
 $env:API_IMPACT_INGEST_TOKENS = '{"pilot-orders":"local-collector-token-2026"}'
+.\.venv\Scripts\python.exe -m impact.migrate
 .\.venv\Scripts\python.exe -m uvicorn impact.api:create_app --factory --host 127.0.0.1 --port 8000
 ```
 
@@ -73,6 +82,8 @@ Interactive API docs are available at [localhost:8000/docs](http://127.0.0.1:800
 ## Hosted backend
 
 The Vercel entry point is `app.py`. Its build downloads a checksum-pinned Linux oasdiff binary. The hosted service requires a PostgreSQL connection through `API_IMPACT_DATABASE_URL` or the Vercel storage integration's `DATABASE_URL`. Local runs default to SQLite. [FastAPI on Vercel](https://vercel.com/docs/frameworks/backend/fastapi)
+
+Run `python -m impact.migrate` against the target database before release. The app also checks and applies pending migrations at startup for existing deployment setups. Back up the database, rehearse on a staging copy, and configure edge rate limits for ingestion and analysis before exposing the upgraded backend. [Migration and deployment steps](docs/phase-1.md#migrate-and-deploy) · [Phase 2 migration and verification](docs/phase-2.md#migrate-verify-and-operate)
 
 Set `API_IMPACT_TOKEN` and the service-scoped `API_IMPACT_REPORT_TOKENS` map as production secrets. Use the operator token to import existing observations through the evidence endpoint. Keep event IDs and timestamps intact so retries preserve the original evidence. Confirm that the hosted report contains the expected accounts before switching the GitHub repository's `API_IMPACT_URL`, then dispatch the workflow against an open pull request.
 
@@ -108,9 +119,16 @@ A background worker batches observations and makes bounded retries using the sam
 |---|---|
 | `GET /healthz` | Check that the service is up. |
 | `POST /v1/services/{service_id}/evidence` | Ingest evidence in batches of up to 500 events. |
-| `POST /v1/services/{service_id}/impact-reports` | Compare two specs and return customer impact by changed field. |
+| `POST /v1/services/{service_id}/impact-reports` | Compare two specs and return the legacy GitHub-compatible report. |
+| `POST /v2/services/{service_id}/impact-reports` | Compare two specs and save a versioned report and its evidence snapshot. |
+| `GET /v2/services/{service_id}/impact-reports` | List saved reports with a `before` cursor. |
+| `GET /v2/services/{service_id}/impact-reports/compare` | Compare report IDs provided as `previous` and `current`. |
+| `GET /v2/services/{service_id}/impact-reports/{report_id}` | Read a saved report. |
+| `GET /v2/services/{service_id}/impact-reports/{report_id}/findings/{change_id}/consumers` | Page through the saved consumer evidence for a finding. |
+| `POST /v2/services/{service_id}/credentials/rotate` | Atomically replace a service's database-managed credentials. Operator only. |
+| `DELETE /v2/services/{service_id}/evidence?before=...` | Advance the retention cutoff and remove a batch of expired evidence. Operator only. |
 
-The POST endpoints take an `Authorization: Bearer <token>` header. The operator token can generate reports and ingest any evidence across services. A collector token can submit `response_seen` evidence only for its configured service. A report token can generate reports only for its configured service. Confirmed dependencies require the operator token.
+The service endpoints take an `Authorization: Bearer <token>` header. The operator token can generate reports and ingest evidence across services. A collector token can submit `response_seen` evidence for its configured service. A report token can generate and read reports for its configured service. Confirmed dependencies require the operator token. Writes under `/v1` and `/v2` have a 4 MiB body limit. Analysis also limits each bundled OpenAPI document to 1 MB after serialization.
 
 ### Send evidence
 
@@ -147,9 +165,15 @@ Send `baseline` and `candidate` as OpenAPI JSON objects. Set `lookback_days` (de
 
 Coverage counts show how many consumers received the response or field, and how many dependencies were confirmed. Consumer IDs without evidence in the selected window are outside the report's coverage. A finding with zero counts still requires release judgment.
 
+### Create and compare saved reports
+
+Use the same `baseline` and `candidate` objects with the v2 POST. It accepts `freshness_days` (default 14, maximum 90), optional `baseline_version` and `candidate_version` labels, and optional full `baseline_git_sha` and `candidate_git_sha` values. When labels are omitted, the backend uses each spec's `info.version`. The 201 response contains the report ID, contract digests, the analysis and monitoring timestamps, and normalized findings with coverage and confidence. Use the consumer endpoint to see the saved account classifications and timestamps. List and consumer endpoints accept `limit` from 1 to 100 and return the next cursor when more rows exist.
+
+`not_observed` indicates a historical account whose relevant response or dependency evidence falls outside the selected window. `unknown` indicates in-window account activity without an active confirmation or field observation. An exposed field still requires a valid separate confirmation to establish a dependency. Freshness is evaluated against both the monitoring window and the configured age limit. A report's safety assessment is always undetermined.
+
 ## Scope and pilot measurement
 
-The initial analyzer covers property removals and type changes on object fields, including nested objects, in explicit successful `application/json` responses on matching paths and methods. Endpoint and response removals, array items, composed-schema branches, request changes, and other media types are beyond this analyzer's scope. An empty report means zero findings within that scope.
+The v1 analyzer covers property removals and type changes on object fields in explicit successful `application/json` responses. The v2 analyzer also covers endpoint and method changes, response statuses and media types, request bodies, requiredness, nullability, enum values, array items, and composed schemas where oasdiff provides a structured change. The collectors continue to record allowlisted response-object fields. Request changes, array item fields, and other media types get contract findings with narrower or endpoint-level evidence. [Detailed scope and limitations](docs/phase-1.md#analysis-boundaries)
 
 During the pilot, pick one upcoming change and record how long it takes the team to identify customers using its current tools. Compare the report's endpoint account count with accounts that have field evidence. Record any release decision the report changes and check collector drops or skips before drawing conclusions.
 
@@ -158,5 +182,8 @@ During the pilot, pick one upcoming change and record how long it takes the team
 Install `requirements-dev.txt` in the same environment, keep oasdiff on PATH or set `OASDIFF_BIN`, and run:
 
 ```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
 .\.venv\Scripts\python.exe -m pytest -q
 ```
+
+Set `API_IMPACT_TEST_DATABASE_URL` to a disposable PostgreSQL database to run the PostgreSQL cases alongside SQLite. The backend CI workflow provisions both.

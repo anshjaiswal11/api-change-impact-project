@@ -1,0 +1,44 @@
+name: Backend tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: impact_test
+          POSTGRES_PASSWORD: disposable-test-password
+          POSTGRES_DB: impact_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U impact_test -d impact_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      API_IMPACT_TEST_DATABASE_URL: postgresql://impact_test:disposable-test-password@127.0.0.1:5432/impact_test
+      OASDIFF_BIN: ${{ github.workspace }}/bin/oasdiff
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version-file: .python-version
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - run: python -m pip install -r requirements-dev.txt
+      - run: python deploy/fetch_oasdiff.py
+      - run: python -m pytest -q
+      - run: node --test tests/test_express_collector.cjs
