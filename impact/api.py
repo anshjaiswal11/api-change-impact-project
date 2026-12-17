@@ -48,7 +48,7 @@ class RequestBodyLimit:
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] == "http" and scope["path"].startswith(("/v3/tenants/", "/v3/console/")):
+        if scope["type"] == "http" and scope["path"].startswith(("/v3/tenants/", "/v3/console/", "/v3/github/")):
             send_response = send
 
             async def no_store(message):

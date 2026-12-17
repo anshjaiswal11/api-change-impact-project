@@ -1,4 +1,4 @@
-"""Live contract import and saved console connections. GitHub authorization stays in the tab."""
+"""Live contract import and saved console connections. Manual GitHub tokens stay in the tab."""
 from contextlib import closing
 from http.client import HTTPException as ProtocolError, HTTPSConnection
 from ipaddress import ip_address
@@ -43,12 +43,11 @@ class LiveDocument(StrictModel):
         return "https://" + match[1].lower() + path
 
 
-class Connection(StrictModel):
+class RepositorySource(StrictModel):
     repository: str = Field(max_length=140, pattern=r"^[a-zA-Z0-9-]{1,39}/[a-zA-Z0-9_.-]{1,100}$")
     spec_path: str = Field(max_length=240, pattern=r"^[A-Za-z0-9_./-]+\.json$")
     pull: int | None = Field(None, strict=True, ge=1, le=2147483647)
     api: LiveDocument | None = None
-    report_id: UUID
 
     @field_validator("repository", "spec_path")
     @classmethod
@@ -56,6 +55,17 @@ class Connection(StrictModel):
         if any(part in {"", ".", ".."} for part in value.split("/")):
             raise ValueError("Use a relative repository path.")
         return value
+
+
+class Connection(RepositorySource):
+    report_id: UUID
+
+
+def save_settings(store, conn, tenant_id, data: Connection):
+    store._execute(conn, """INSERT INTO console_connections (tenant_id, settings) VALUES (?, ?)
+        ON CONFLICT (tenant_id) DO UPDATE SET settings = excluded.settings""",
+        (tenant_id, data.model_dump_json()))
+    store._audit(conn, tenant_id, "admin", "connection_saved", str(data.report_id))
 
 
 def _public_address(host: str) -> str:
@@ -133,15 +143,16 @@ def add_connections(router: APIRouter, store: BusinessStore, admin) -> None:
             metadata = json.loads(row[0])
             if metadata.get("environment") != "production" or not metadata.get("candidate_git_sha"):
                 raise BusinessConflict("Link a production report with a GitHub revision.")
-            store._execute(conn, """INSERT INTO console_connections (tenant_id, settings) VALUES (?, ?)
-                ON CONFLICT (tenant_id) DO UPDATE SET settings = excluded.settings""",
-                (tenant_id, data.model_dump_json()))
-            store._audit(conn, tenant_id, "admin", "connection_saved", str(data.report_id))
+            if store._execute(conn, "SELECT 1 FROM github_links WHERE tenant_id = ?", (tenant_id,)).fetchone():
+                raise BusinessConflict("Disable automatic comments before changing to a manual connection.")
+            save_settings(store, conn, tenant_id, data)
         return data
 
     @routes.delete("")
     def disconnect(tenant_id: OpaqueId) -> dict:
         with store._write(tenant_id) as conn:
+            store._execute(conn, "DELETE FROM github_links WHERE tenant_id = ?", (tenant_id,))
+            store._execute(conn, "DELETE FROM github_sessions WHERE tenant_id = ?", (tenant_id,))
             result = store._execute(conn, "DELETE FROM console_connections WHERE tenant_id = ?", (tenant_id,))
             store._audit(conn, tenant_id, "admin", "connection_removed", tenant_id)
             return {"removed": bool(result.rowcount)}

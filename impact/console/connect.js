@@ -87,6 +87,118 @@ app.router.route_class = collector.route_class()
 
 export function connector({call,esc,action,tag,card,heading,results,notify,load,table}) {
   let saved,report,token='',routes=[],file,editing=false,posted;
+  const appPath=()=>tenant+'/github';
+  let app={}, lastStart=0, manual=false;
+  function githubPanel() {
+    if(!app.enabled) return '';
+    if(app.config){
+      const c=app.config;
+      const rows=app.jobs.map(job=>[
+        `<a href="https://github.com/${esc(c.repository)}/pull/${job.pull}" target="_blank" rel="noreferrer">#${job.pull} ↗</a>`,
+        tag(job.state,job.state==='published'?'green':'amber'),
+        job.comment_id?`<a target="_blank" rel="noreferrer" href="https://github.com/${esc(c.repository)}/pull/${job.pull}#issuecomment-${job.comment_id}">View comment ↗</a>`:'—',
+        job.report_id?action('Open report','live:job',job.report_id):'',
+        action('Rerun','live:retry',job.pull)]);
+      return card('GitHub App',`<div class="pad stack connect">
+        <p><b>${esc(c.repository)}</b> · ${esc(c.spec_path)} ${c.test?tag('Test traffic'):''}</p>
+        <p>New and updated same-repository PRs get an aggregate comment. The app compares the PR head with ${c.api?'your deployed contract':'its base commit'}. Refresh here to check progress.</p>
+        ${rows.length?table(['PR','Status','','',''],rows):''}
+        <div class="actions">${action('Refresh status','live:status')}${action('Disable automatic comments','live:disable')}</div>
+        <details><summary>Run on an existing PR</summary><div class="actions">
+          <input id="runPull" type="number" min="1" placeholder="PR number" aria-label="PR number" value="${esc(c.pull||'')}">
+          ${action('Post or update comment','live:retry')}</div></details>
+        <div id="jobReport"></div></div>`,tag('Automatic comments on','green'));
+    }
+    return card('Automatic PR comments',`<div class="pad stack connect">
+      <div class="row"><p>Install the GitHub App on selected repositories. Get a saved impact report and an updated comment on every same-repository PR. No token or workflow file needed.</p>
+        ${primary('install','Connect GitHub ↗')}</div>
+      <div class="actions">${action('Use existing installation','live:existing')}${action('Refresh repositories','live:repos')}</div>
+      <div id="githubSetup">${selection()}</div>
+      </div>`,tag('GitHub App'));
+  }
+  function selection(){
+    if(!app.repositories?.length) return '<p class="small">Choose only repositories you administer. GitHub will ask for read access to code and write access to pull requests.</p>';
+    return `<div class="stack"><div class="two">
+      <label>Repository<select id="selectedRepo">${app.repositories.map(repo=>`<option ${saved?.repository===repo?'selected':''}>${esc(repo)}</option>`).join('')}</select></label>
+      <label>OpenAPI JSON path<input id="appSpec" value="${esc(saved?.spec_path||$('specPath')?.value||'openapi.json')}"></label>
+      <label>Deployed API or spec URL<input id="appUrl" placeholder="https://api.example.com" value="${esc(saved?.api?.url||$('apiUrl')?.value||'')}"></label>
+      <label>Open PR number (optional with API URL)<input id="appPull" type="number" min="1" value="${esc(saved?.pull||'')}" placeholder="e.g. 42"></label>
+      </div><p>Leave the URL blank to compare each PR against its base. Comments share aggregate counts with everyone who can read the PR. Your first analysis is private until you run a comment or a PR event arrives.</p>
+      <label class="test-label"><input type="checkbox" id="appTest">Label comments as controlled test traffic</label>
+      ${primary('enable','Enable automatic comments & get report →')}</div>`;
+  }
+  async function authorize(existing){
+    const popup=window.open('about:blank','_blank','width=850,height=800');
+    if(!popup) throw new Error('Allow pop-ups for this dashboard and try again.');
+    popup.opener=null;
+    const started=lastStart=Date.now();
+    try{
+      const {url}=await call(appPath()+'/start?existing='+existing,'admin',{});
+      if(new URL(url).origin!=='https://github.com') throw new Error('Invalid GitHub URL.');
+      popup.location.replace(url);
+    }catch(e){popup.close();throw e;}
+    $('githubSetup').innerHTML='<p>Finish on GitHub, then return here. If you already installed the app, choose Use existing installation.</p>';
+    const poll=async()=>{
+      if(started!==lastStart || !$('githubSetup')) return;
+      try{
+        const result=await call(appPath());
+        if(started!==lastStart || !$('githubSetup')) return;
+        if(result.repositories?.length){
+          app=result;
+          $('githubSetup').innerHTML=selection();
+          $('githubSetup').scrollIntoView({block:'center'});
+          return;
+        }
+      }catch{notify('Could not check GitHub access. Refresh repositories to retry.',true);return;}
+      if(Date.now()-started<590000)setTimeout(poll,3000);
+      else notify('Authorization expired. Choose Use existing installation to try again.',true);
+    };
+    setTimeout(poll,2000);
+  }
+  async function enable(data){
+    const result=await call(appPath()+'/connect','admin',data);
+    saved=result.connection;
+    report=result.report;
+    routes=[]; token=''; file=null; posted=null; manual=editing=false;
+    await load();
+    notify('Report saved. GitHub will update comments on new and updated PRs.');
+    window.scrollTo(0,0);
+  }
+  async function appCommand(cmd,id){
+    if(cmd==='install'||cmd==='existing') return authorize(cmd==='existing');
+    if(cmd==='repos'){
+      lastStart=0;
+      app=await call(appPath());
+      $('githubSetup').innerHTML=selection();
+      if(!app.repositories.length) notify('No authorized repositories yet. Try Use existing installation.',true);
+      return;
+    }
+    if(cmd==='enable'){
+      const repository=$('selectedRepo').value;
+      const pr=$('appPull').value;
+      const cfg=source(repository+(pr?'/pull/'+pr:''),$('appSpec').value.trim());
+      const url=$('appUrl').value.trim();
+      if(url && (!url.startsWith('https://') || /[?#@]/.test(url))) throw new Error('Use a public HTTPS URL without credentials or query parameters.');
+      return enable({...cfg,api:url?{url}:null,test:$('appTest').checked});
+    }
+    if(cmd==='disable' && window.confirm('Disable automated comments in this workspace? Saved reports and existing GitHub comments remain.')){
+      await call(appPath(),'admin',undefined,'DELETE');
+      return load();
+    }
+    if(cmd==='job'){
+      const r=await call(reportPath(id),'report');
+      $('jobReport').innerHTML=results(r,null);
+      return;
+    }
+    if(cmd==='retry'){
+      const pull=Number(id||$('runPull').value);
+      if(!Number.isSafeInteger(pull)||pull<1) throw new Error('Enter an open PR number.');
+      await call(appPath()+'/pulls/'+pull,'admin',{});
+      await load();
+      notify('Analysis requested. Refresh status to see the GitHub comment.');
+    }
+    if(cmd==='status') return load();
+  }
   async function restore() {
     saved=await call(configPath());
     return saved;
@@ -147,28 +259,33 @@ export function connector({call,esc,action,tag,card,heading,results,notify,load,
   async function render() {
     if (environment==='sandbox') return heading('Connect a live API','Keep production evidence separate from sample traffic.')+
       card('Production view',`<div class="pad row"><p>Switch back anytime from Workspace.</p>${primary('open','Open live setup')}</div>`);
-    if (!saved || editing) return form();
+    app=await call(appPath());
+    if(!saved || editing) {
+      if(!app.enabled) return form();
+      return heading('Connect your API & GitHub','Choose a repository to automate impact reports. You can add traffic evidence after your first comparison.')+
+        githubPanel()+(manual || editing?form():`<div class="row card pad connect"><p>Prefer a one-time comparison or a local JSON upload?</p>${action('Compare manually','live:manual')}</div>`);
+    }
     if(report?.report_id!==saved.report_id) report=await call(reportPath(saved.report_id),'report');
     const counts=await call(service+'/coverage?environment=production','report').catch(()=>null);
     const r=report;
     if(!routes.length) routes=r.findings.map(f=>f.change).filter(c=>/^2\d\d$/.test(c.status_code)).map(c=>[c.method,c.path_template,c.status_code]);
     const link=gitLink(saved);
     return heading('API impact report',`<a href="${esc(link)}" target="_blank" rel="noreferrer">${esc(saved.repository)} ${saved.pull?'#'+saved.pull:'· default branch'} ↗</a> · ${esc(saved.spec_path)} at <code>${esc(r.candidate_git_sha.slice(0,12))}</code>`)+
-      `<div class="card pad stack connect"><div class="row"><b>${esc(saved.api?.url||'Uploaded baseline')} → GitHub</b>
-      <div class="actions">${action('Edit connection','live:edit')}${primary('again','Rerun report')}</div></div>
+      githubPanel()+`<div class="card pad stack connect"><div class="row"><b>${esc(saved.api?.url||(app.config?'PR base':'Uploaded baseline'))} → GitHub</b>
+      <div class="actions">${app.config?'':action('Edit connection','live:edit')}${primary('again','Rerun report')}</div></div>
       <div class="actions">${tag(count(r.finding_count,'change'))}${tag(r.findings.filter(f=>f.change.breaking).length+' to review','amber')}
       ${tag(count(r.observed_consumers_in_window,'observed consumer')+' · 14 days',r.observed_consumers_in_window?'green':'amber')}</div>
-      ${!token?'<p class="small">Private repository? Use Edit connection to authorize GitHub again before rerunning.</p>':''}
+      ${!app.config&&!token?'<p class="small">Private repository? Use Edit connection to authorize GitHub again before rerunning.</p>':''}
       <p>${r.observed_consumers_in_window?'Exposure shows a field was sent. Only explicit confirmation establishes dependency.':'No observed consumers in this snapshot. Customer impact is unknown. Zero observations cannot establish safety.'}</p></div>`+
       collectorPanel(counts)+results(r,null)+
       (r.findings.length?card('Consumer evidence',`<div class="pad stack connect"><div class="actions"><select aria-label="Finding" id="finding">${r.findings.map((f,i)=>`<option value="${i}">${esc([f.change.method,f.change.path_template,f.change.field_path,f.change.change_type].join(' '))}</option>`).join('')}</select>
         ${action('Inspect consumers','live:consumers')}</div><div id="people"></div></div>`):'')+
-      (saved.pull?card('Share on GitHub',`<div class="pad connect"><details><summary>Preview comment for PR #${saved.pull}</summary>
+      (!app.config&&saved.pull?card('Share on GitHub',`<div class="pad connect"><details><summary>Preview comment for PR #${saved.pull}</summary>
         <p>Posts aggregate counts under your GitHub identity. Anyone with access to the PR can read them.</p>
         <label class="test-label"><input id="testTraffic" type="checkbox">Label as a test with controlled traffic</label>
         <pre id="preview">${esc(summary(r))}</pre>${tokenInput('writeToken')}<p class="small">${token?'Leave empty to use this tab’s token. ':''}Requires Pull requests write access.</p>
         <div id="publish">${posted?`<a target="_blank" rel="noreferrer" href="${esc(link)}#issuecomment-${esc(posted)}">View comment ↗</a>`:primary('publish','Post comment to PR #'+saved.pull)}</div></details></div>`):'')+
-      `<div class="row connect"><p>Disconnect removes these settings. Saved reports and ingestion keys remain active.</p>${action('Disconnect','live:remove')}${token?action('Forget token','live:forget'):''}</div>`;
+      `<div class="row connect"><p>Disconnect removes these settings and disables automatic comments. Saved reports and ingestion keys remain active.</p>${action('Disconnect','live:remove')}${token?action('Forget token','live:forget'):''}</div>`;
   }
   async function analyze(config,upload,access) {
     $('busy').textContent='Reading deployed contract…';
@@ -193,7 +310,7 @@ export function connector({call,esc,action,tag,card,heading,results,notify,load,
         if(index>0) routes.unshift(...routes.splice(index,1));
       }
       report=result;
-      editing=false;
+      editing=manual=false;
       posted=null;
       await load();
       notify('Report saved in History. Rerun whenever your code or traffic changes.');
@@ -201,6 +318,8 @@ export function connector({call,esc,action,tag,card,heading,results,notify,load,
     } finally { $('busy').textContent='Working…'; }
   }
   async function command(cmd,id,activate) {
+    if(cmd==='manual'){manual=true;await load();$('apiUrl').focus();return;}
+    if(['install','existing','repos','enable','disable','job','retry','status'].includes(cmd))return appCommand(cmd,id);
     if(cmd==='open'){activate();return load('Connect');}
     if(cmd==='edit'||cmd==='cancel'){editing=cmd==='edit';return load();}
     if(cmd==='forget'){token='';return load();}
@@ -214,6 +333,7 @@ export function connector({call,esc,action,tag,card,heading,results,notify,load,
       return analyze({...cfg,api:upload||!url?null:{url}},upload,access);
     }
     if(cmd==='again'){
+      if(app.config)return enable(app.config);
       if(!saved.api && !file){editing=true;await load();return notify('Select the deployed JSON file again.');}
       try {return await analyze(saved,file,token);}
       catch(e){editing=true;await load();throw e;}

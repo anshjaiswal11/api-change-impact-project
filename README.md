@@ -9,9 +9,10 @@ The hosted backend source is at the repository root. The separate [live Orders d
 ## Get your first impact report
 
 1. Create a workspace at the [hosted console](https://api-impact-console.vercel.app/). Leave sample data unchecked. No workspace file is required.
-2. In **Connect**, enter your deployed OpenAPI JSON URL or upload a bundled JSON contract. Paste a GitHub repository or open PR URL and check the spec path.
-3. Choose **Get impact report**. Inspect the findings and saved snapshot in **History**. Public repos work without a token for reading. For private repos use a short-lived, repository-scoped GitHub token.
-4. Open **Set up FastAPI or Express** for your collector kit and code. Deploy the instrumented route, make an authenticated request, check traffic and rerun. From a PR report, preview the optional aggregate comment before posting.
+2. Choose **Connect GitHub**, install the app on selected repositories, then authorize it on GitHub. If already installed, choose **Use existing installation**.
+3. Select the repository, check the OpenAPI JSON path and supply a public API URL or an open PR number. Choose **Enable automatic comments & get report**. No personal token, repository secrets or workflow file is needed.
+4. Open a same-repository PR. The app posts an aggregate advisory and updates it on new commits. Use **History** for the private findings. **Compare manually** remains available for one-off uploads.
+5. Open **Set up FastAPI or Express** for the collector kit. Deploy the instrumented route, make an authenticated request and rerun the PR to include observed traffic. Without telemetry the impact is unknown.
 
 The [console guide](docs/console.md) covers access, evidence interpretation, privacy and pilot limits. For an isolated example, check **Start with sample data** at signup.
 

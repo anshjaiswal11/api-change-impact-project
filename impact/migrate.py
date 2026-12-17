@@ -236,6 +236,25 @@ MIGRATIONS = (
     ("""CREATE TABLE console_connections (
         tenant_id TEXT PRIMARY KEY REFERENCES console_workspaces(tenant_id), settings TEXT NOT NULL
     )""",),
+    (
+        """CREATE TABLE github_sessions (
+            tenant_id TEXT PRIMARY KEY REFERENCES console_workspaces(tenant_id),
+            state_hash TEXT UNIQUE, browser_hash TEXT NOT NULL, expires BIGINT NOT NULL,
+            installation_id BIGINT, choices TEXT
+        )""",
+        """CREATE TABLE github_links (
+            tenant_id TEXT PRIMARY KEY REFERENCES console_workspaces(tenant_id),
+            installation_id BIGINT NOT NULL, repository_id BIGINT UNIQUE NOT NULL,
+            repository TEXT NOT NULL, link_id TEXT NOT NULL UNIQUE, settings TEXT NOT NULL
+        )""",
+        "CREATE INDEX github_installations ON github_links(installation_id)",
+        """CREATE TABLE github_jobs (
+            link_id TEXT NOT NULL REFERENCES github_links(link_id) ON DELETE CASCADE,
+            pull_number BIGINT NOT NULL, delivery TEXT NOT NULL, job_id TEXT NOT NULL,
+            state TEXT NOT NULL, updated BIGINT NOT NULL, report_id TEXT, comment_id BIGINT,
+            PRIMARY KEY(link_id, pull_number)
+        )""",
+    ),
 )
 
 

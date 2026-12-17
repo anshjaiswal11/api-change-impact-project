@@ -13,7 +13,34 @@ The [console](https://api-impact-console.vercel.app/) and [FastAPI reference](ht
 
 The browser checks the configured origin against the current site, then authenticates through the existing endpoints. The JSON file stays on your device. Its three tokens are sent as scoped bearer headers for the appropriate operations. No account keys are embedded in the hosted JavaScript. If a file is exposed, have the operator revoke the affected credentials. Revocation or rotation outside the console can also disable password sign-in for that workspace.
 
-## Compare your API with GitHub
+## Connect GitHub once
+
+1. In **Connect**, select **Connect GitHub**. Install the app on selected repositories, then authorize your GitHub identity. Return to the original dashboard tab. If it was already installed, select **Use existing installation**. Pop-ups must be allowed. Organization approval may be needed.
+2. Select a repository you own or administer within ten minutes. Check the bundled JSON path (default `openapi.json`). Supply a public OpenAPI URL to compare the deployed contract with the GitHub revision, or leave it blank and enter an open PR number to compare its base and head. A repository without a PR number uses its default branch for the first comparison. For private APIs keep the contract in Git and use PR base comparison.
+3. Mark controlled test data if applicable. **Enable automatic comments & get report** saves an initial private report. A new, reopened, updated or ready-for-review PR in the same repository triggers a bot comment. Forks are skipped. No code from the repository runs. A draft opened before connection can be checked through **Run on an existing PR**.
+4. **Refresh status** lists the latest five PR jobs. View the comment or open its report. Use **Rerun** after new evidence, a GitHub outage or a failed delivery. An analysis that fails validation or loses its current head will not publish an advisory. Old comments identify their commit. The dashboard's top snapshot remains the last interactive analysis.
+5. **Disable automatic comments** removes the workspace binding and job records. **Disconnect** also removes the comparison settings. Reports and published comments remain. Revoke access separately in GitHub installation settings. Do not also enable the older Actions bot unless you want both comments.
+
+### Operator setup
+
+Back up the database first. Migration 9 adds `github_sessions`, `github_links` and `github_jobs`. One workspace binds one service and one GitHub repository. A unique repository ID prevents duplicate bot connections. Existing manual connections work without the app secret.
+
+To register a new app once, link the Vercel console project and run the following from the repository root. Replace the example values. Open the printed loopback URL in the same computer's browser and finish GitHub registration. The helper sends the app settings to the linked project's sensitive production environment via stdin. The helper does not print or save the private key. Run this only for a new installation of the platform.
+
+```sh
+python deploy/register_github.py --project YOUR_PROJECT --origin https://YOUR_HOST --owner YOUR_GITHUB_LOGIN
+vercel deploy --prod
+```
+
+The `IMPACT_GITHUB_APP` setting is base64-encoded JSON containing `id`, `slug`, `origin`, `client_id`, `client_secret`, `webhook_secret` and `pem`. Base64 is transport encoding. Keep the value in a secret manager. Use the canonical HTTPS dashboard host for login and callback cookies. Exclude OAuth query strings, request bodies and credentials from logs.
+
+The app requests Contents read, Metadata read and Pull requests write. `POST /v3/tenants/{tenant_id}/github/start` uses single-use state, an HttpOnly Secure SameSite cookie and PKCE. `/v3/github/installed` redirects to OAuth. `/v3/github/callback` checks the user's authorized installations and owned or administered repositories. The picker scans up to 100 installations and 500 repositories per installation. User tokens stay in memory only. Workspace admins use `GET /github`, `POST /github/connect`, `POST /github/pulls/{number}` and `DELETE /github` under the tenant prefix.
+
+`POST /v3/github/webhook` validates the raw body using HMAC-SHA256 and matches both installation and repository IDs. Work runs in a FastAPI background task with persisted per-PR status. The app mints a short-lived token restricted to one repository. It reads the contract at immutable SHAs, rechecks the PR before publication and updates the stored comment ID. Uninstall, suspension and repository removal events unlink affected connections. Job limits are 20 attempts per minute and 120 per day per workspace. In-process tasks can be interrupted by host termination. Redeliver through GitHub or rerun from the dashboard if interrupted. An interruption between GitHub accepting a comment and saving its ID can require manual reconciliation.
+
+## One-time manual comparison
+
+Choose **Compare manually** on a new workspace. This path remains available for local files and browser-only GitHub access.
 
 1. In **Connect** paste a direct public HTTPS URL ending in `.json`, `/openapi` or `/api-docs`. A bare API origin loads `/openapi.json`. For private networks or protected docs, upload the deployed specification. The upload takes precedence and must be selected again after a reload. Use bundled OpenAPI 3.0 or 3.1 JSON, up to 1 MB per file. Remove secrets and private examples first. Both specs go to Impact for analysis.
 2. Paste `owner/repo`, a repository URL, or an open same-repository pull request URL. Enter the exact relative JSON path. A repository selects its default branch. A PR selects the head commit, which can differ from the merge preview. The deployed version is the baseline. The dashboard never claims to know its Git SHA.
@@ -36,7 +63,7 @@ Workspace admin access is required for `GET`, `PUT` and `DELETE /v3/tenants/{ten
 
 ## Deployment
 
-The FastAPI factory serves the HTML and allowlisted assets in `impact/console`. There is no separate frontend build. See [Phase 5](phase-5.md) for migration, tests and startup. Apply `python -m impact.migrate` on a backed-up test database. Revision 7 adds `console_workspaces` and `console_limits`. Revision 8 adds `console_connections` keyed by workspace tenant without rewriting existing accounts. Older servers reject the newer ledger. For a rollback keep the upgraded database intact and restore the pre-upgrade backup separately. Set `API_IMPACT_SELF_SERVICE=1` only on the isolated console deployment. Other deployments default to file access.
+The FastAPI factory serves the HTML and allowlisted assets in `impact/console`. There is no separate frontend build. See [Phase 5](phase-5.md) for migration, tests and startup. Apply `python -m impact.migrate` on a backed-up test database. Revision 7 adds `console_workspaces` and `console_limits`. Revision 8 adds `console_connections` keyed by workspace tenant. Revision 9 adds GitHub App authorization and job state. Older servers reject the newer ledger. For a rollback keep the upgraded database intact and restore the pre-upgrade backup separately. Set `API_IMPACT_SELF_SERVICE=1` only on the isolated console deployment. Other deployments default to file access.
 
 Signup and login use `POST /v3/console/workspaces` and `POST /v3/console/login` with the `X-Impact-Console: 1` header. A server-generated tenant and service are registered in one transaction. The server derives separate role keys from a salted scrypt result using HMAC-SHA256. It stores the salt and existing role digests. Requests require HTTPS in hosted use. Suppress request and response bodies in logs and use edge rate limits. Workspaces are single-owner, with no account recovery or automatic expiration. Review retention, access recovery and capacity before expanding beyond a pilot.
 

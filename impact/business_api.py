@@ -21,6 +21,7 @@ from .business_models import (
 from .business_store import BusinessConflict, BusinessLimit, BusinessNotFound, BusinessStore
 from .contract_diff import ContractDiff
 from .connections import add_connections
+from .github_app import add_github_routes
 from .lifecycle_api import add_lifecycle_routes
 from .models import Environment, IsoTimestamp, OpaqueId
 from .store import EvidenceStore
@@ -200,5 +201,6 @@ def add_business_routes(
 
     add_lifecycle_routes(router, evidence, diff, role, admin)
     add_connections(router, store, admin)
+    add_github_routes(app, router, store, admin, diff)
     add_runtime_routes(router, evidence, role, admin, runtime_adapters)
     app.include_router(router)
