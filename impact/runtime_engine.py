@@ -6,7 +6,7 @@ from .business_models import BusinessReport
 from .business_store import BusinessConflict, BusinessLimit, BusinessNotFound
 from .lifecycle_models import LifecycleRecord
 from .models import HistoricalImpactReport, utc_timestamp
-from .runtime_metrics import comparison, detect, error_budget, group_samples, health, windows
+from .runtime_metrics import comparison, detect, error_budget, group_samples, health, metrics, windows
 from .runtime_models import (
     Alert, Anomaly, Delivery, Deployment, Incident, IncidentInput, IncidentPatch, MetricsQuery, Scope, SECONDS,
 )
@@ -273,6 +273,21 @@ def update_incident(session: RuntimeSession, identifier: UUID, patch: IncidentPa
     if status == "resolved" or (changed and status != "closed"):
         record_alert(session, "incident", str(identifier), incident.severity, {}, now, resolve=status == "resolved")
     return incident
+
+
+def timeline(samples: list[Sample], start: datetime, end: datetime, minimum: int) -> list[dict]:
+    """Equal buckets across baseline and current window. Empty buckets remain unknown."""
+    step = (end - start) / 20
+    buckets = [[] for _ in range(20)]
+    for row in samples:
+        if start <= row.at < end:
+            buckets[(row.at - start) // step].append(row)
+    points = []
+    for index, bucket in enumerate(buckets):
+        at = start + step * index
+        data = metrics(bucket, at, at + step, minimum)
+        points.append({k: data[k] for k in ("start", "end", "requests", "p95_ms", "failed", "rate_5xx", "coverage")})
+    return points
 
 
 def diagnostics(session: RuntimeSession, query: MetricsQuery, end: datetime,

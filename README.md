@@ -6,6 +6,10 @@ A backend for release reviewers who need to know which customer integrations a R
 
 The hosted backend source is at the repository root. The separate [live Orders demo](demos/live-orders/README.md) can be deployed from its own directory. [Express and public GitHub pilot integrations](integrations/README.md) are included as reference code.
 
+## Try the manual test console
+
+The [hosted sandbox](https://api-impact-console.vercel.app/) serves the browser UI and the FastAPI backend together. It uses an isolated Orders service with synthetic accounts. You need the private Orders workspace file to connect. Select **Run test** to generate requests, **Customers** to inspect their impact, or **Contracts** to compare two OpenAPI documents. The [manual testing guide](docs/console.md) covers access, examples, persistence and deployment.
+
 ## Monitor API health and customer failures
 
 Phase 5 adds an opt-in runtime stream for FastAPI and Express. Apply migration 6, bind the service to a tenant, and enable approved route templates. The collector sends request duration, status, and an optional pseudonymous identity to `POST /v1/services/{service_id}/telemetry`. Existing field evidence remains separate.

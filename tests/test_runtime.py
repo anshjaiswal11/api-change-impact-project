@@ -81,6 +81,29 @@ def test_ingestion_auth_idempotency_atomicity_and_retention(api):
     assert send(api, [older]).status_code == 409
 
 
+def test_console_assets_and_timeline(api):
+    index = api.get("/")
+    assert index.status_code == 200 and "workspace" in index.text
+    assert "frame-ancestors 'none'" in index.headers["content-security-policy"]
+    for asset in ("app.js", "style.css", "sandbox.js"):
+        page = api.get("/console/" + asset)
+        assert page.status_code == 200
+        assert ADMIN not in page.text and INGEST not in page.text
+    assert api.get("/console/api.py").status_code == 404
+    call(api, "/dashboard", token=INGEST, code=401)
+    call(api, "/dashboard", window="2h", code=422)
+    assert send(api, [event(90), event(20, status_code=503, duration_ms=1050),
+                      event(10, environment="other")]).is_success
+    dashboard = call(api, "/dashboard", token=READER, window="1m")
+    points = dashboard["timeline"]
+    assert len(points) == 20
+    assert sum(p["requests"] for p in points[:10]) == 1
+    assert sum(p["requests"] for p in points[10:]) == 1
+    assert sum(p["failed"] for p in points) == 1
+    assert max(p["p95_ms"] or 0 for p in points) == 1050
+    assert all(p["p95_ms"] is None for p in points if not p["requests"])
+
+
 def test_distribution_errors_and_slo(api):
     events = [event(duration_ms=i, status_code=500 if i <= 5 else 404 if i <= 10 else 200)
               for i in range(1, 101)]
