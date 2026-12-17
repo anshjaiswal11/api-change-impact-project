@@ -105,6 +105,24 @@ def test_structured_diff_normalizes_nested_request_and_response_changes(analyzer
             assert indexed["/test", location, f"/{key}", "composition_changed"].metadata["keyword"] == keyword
 
 
+def test_identical_xml_in_nested_arrays_is_not_a_change(analyzer):
+    tag = {"type": "object", "xml": {"name": "Tag"}, "properties": {"id": {"type": "integer"}}}
+    pet = {"type": "object", "xml": {"name": "Pet"}, "properties": {"tags": {"type": "array", "items": tag}}}
+    baseline = contract({"/pets": {"get": operation({"type": "array", "items": pet})}})
+    candidate = deepcopy(baseline)
+    raw, *_ = analyzer.structured_diff(baseline, candidate, validate=True)
+    assert not normalize(raw, baseline, candidate)
+    candidate["info"]["version"] = "0.2.0"
+    candidate["paths"]["/pets"]["get"]["responses"]["201"] = response({"type": "string"})
+    raw, *_ = analyzer.structured_diff(baseline, candidate, validate=True)
+    assert [c.change_type for c in normalize(raw, baseline, candidate)] == ["response_status_added"]
+    tag["properties"]["id"]["type"] = "string"
+    raw, *_ = analyzer.structured_diff(baseline, candidate, validate=True)
+    changes = normalize(raw, baseline, candidate)
+    assert any(c.change_type == "array_items_changed" for c in changes)
+    assert any(c.change_type == "type_changed" and c.field_path == "/*/tags/*/id" for c in changes)
+
+
 def test_internal_reusable_circular_schema_is_analyzed(analyzer):
     ref = "#/components/schemas/Node"
     baseline = contract({"/node": {"get": operation({"$ref": ref})}})
