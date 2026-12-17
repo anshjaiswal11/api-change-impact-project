@@ -1,5 +1,9 @@
 // Configure only from validated same-origin credentials. Keep the original file format working.
-export let tenant, runtime, service, scope, serviceId;
+export let tenant, runtime, service, scope, serviceId, environment;
+export function selectEnvironment(value) {
+  environment = value;
+  scope = 'service_id=' + serviceId + '&environment=' + value;
+}
 export function configure(keys) {
   const legacy = keys.workspace === 'orders-sandbox' && !keys.tenant_id && !keys.service_id;
   if (!legacy && (!/^trial_[a-f0-9]{32}$/.test(keys.tenant_id) || !/^svc_[a-f0-9]{32}$/.test(keys.service_id) ||
@@ -10,7 +14,7 @@ export function configure(keys) {
   tenant = '/v3/tenants/' + (legacy ? 'sandbox' : keys.tenant_id);
   runtime = tenant + '/runtime';
   service = '/v2/services/' + serviceId;
-  scope = 'service_id=' + serviceId + '&environment=sandbox';
+  selectEnvironment(keys.demo === false ? 'production' : 'sandbox');
   return legacy;
 }
 export const route = '/orders/{id}';

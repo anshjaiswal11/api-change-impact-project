@@ -11,9 +11,11 @@ requires-python = ">=3.11"
 dynamic = ["dependencies"]
 
 [tool.setuptools]
-packages = ["impact"]
+packages = ["impact", "onboarding", "integrations.express"]
 
 [tool.setuptools.package-data]
+onboarding = ["collector-pyproject.toml"]
+"integrations.express" = ["apiImpact.js"]
 impact = ["console/*.html", "console/*.js", "console/*.css"]
 
 [tool.setuptools.dynamic]

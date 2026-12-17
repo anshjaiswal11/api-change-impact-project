@@ -4,8 +4,9 @@
 bin/
 examples/
 demos/
-integrations/
-onboarding/
+integrations/github/
+onboarding/*.md
+**/__pycache__/
 onboard_customer.py
 tests/
 *.impact.json

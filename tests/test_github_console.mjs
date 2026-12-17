@@ -1,0 +1,54 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+
+const moduleText=await readFile(new URL('../impact/console/github.js',import.meta.url),'utf8');
+const {source,github,parseContract}=await import('data:text/javascript;base64,'+Buffer.from(moduleText).toString('base64'));
+const sha='a'.repeat(40);
+const spec={openapi:'3.1.0',paths:{}};
+const file={type:'file',encoding:'base64',content:Buffer.from(JSON.stringify(spec)).toString('base64')};
+
+test('validate repository and relative paths before sending GitHub requests',()=>{
+  assert.throws(()=>parseContract('{}'));
+  for(const repo of ['a/..','https://github.com.evil.com/a/b','org/repo/pull/0','a/b?token=x'])
+    assert.throws(()=>source(repo,'api.json'));
+  for(const path of ['../secret.json','api.yaml','a.json?x','docs//spec.json'])
+    assert.throws(()=>source('a/b',path));
+});
+
+test('public repository loads the default branch at an immutable commit without auth',async t=>{
+  const seen=[];
+  t.mock.method(globalThis,'fetch',async(url,options)=>{
+    assert.equal(options.headers.Authorization,undefined);
+    assert.equal(options.redirect,'error');
+    seen.push(url);
+    return Response.json([{default_branch:'main'},{sha},file][seen.length-1]);
+  });
+  const result=await github(source('demo/api','schema/api.json')).read();
+  assert.deepEqual(result,{sha,candidate:spec});
+  assert.equal(seen[2],'https://api.github.com/repos/demo/api/contents/schema/api.json?ref='+sha);
+});
+
+test('publishing checks head, repository and open state before writing',async t=>{
+  let state='open',name='team/api',head=sha;
+  const comments=[];
+  t.mock.method(globalThis,'fetch',async(url,options)=>{
+    assert.ok(url.startsWith('https://api.github.com/repos/team/api/'));
+    assert.equal(options.headers.Authorization,'Bearer tab-token');
+    if(options.method==='POST') {
+      assert.ok(url.endsWith('/issues/42/comments'));
+      comments.push(JSON.parse(options.body).body);
+      return Response.json({id:12});
+    }
+    return Response.json({state,head:{sha:head,repo:{full_name:name}}});
+  });
+  const api=github(source('https://github.com/team/api/pull/42','api.json'),'tab-token');
+  assert.equal(await api.publish(sha,'preview'),12);
+  name='fork/api';
+  await assert.rejects(api.publish(sha,'fork'));
+  name='team/api'; state='closed';
+  await assert.rejects(api.publish(sha,'closed'));
+  state='open'; head='b'.repeat(40);
+  await assert.rejects(api.publish(sha,'stale'));
+  assert.deepEqual(comments,['preview']);
+});
