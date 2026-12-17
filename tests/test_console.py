@@ -1,6 +1,5 @@
 """Exercise the actual sample shipped to the browser against the normal analyzer."""
 
-import base64
 import json
 from pathlib import Path
 import shutil
@@ -14,11 +13,12 @@ from test_api import client
 @pytest.mark.skipif(not shutil.which("node"), reason="Requires Node to load the browser module")
 def test_console_example_produces_a_saved_breaking_change(client):
     source = Path(__file__).resolve().parents[1] / "impact" / "console" / "sandbox.js"
-    encoded = base64.b64encode(source.read_bytes()).decode()
+    script = source.read_text(encoding="utf-8") + """
+        const pair = {baseline:spec(false), candidate:spec(true)};
+        process.stdout.write(JSON.stringify(pair), () => process.exit(0));
+    """
     result = subprocess.run(
-        ["node", "--input-type=module", "-"],
-        input=f"""import {{spec}} from 'data:text/javascript;base64,{encoded}';
-                  console.log(JSON.stringify({{baseline:spec(false), candidate:spec(true)}}));""",
+        ["node", "--input-type=module", "--eval", script], stdin=subprocess.DEVNULL,
         capture_output=True, text=True, check=True, timeout=10,
     )
     request = dict(json.loads(result.stdout), field_level=True, environment="sandbox")
