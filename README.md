@@ -8,7 +8,7 @@ The hosted backend source is at the repository root. The separate [live Orders d
 
 ## Use Phase 4 lifecycle management
 
-Apply migration 5 and use the existing tenant roles under `/v3/tenants/{tenant_id}` to record deprecations, assign migrations, verify replacement traffic, and save sunset readiness assessments. The optional GitHub lifecycle preview is advisory. Email and webhook delivery require configured adapters. [Lifecycle APIs, policy rules, and examples](docs/phase-4.md)
+Apply migration 5 and use the existing tenant roles under `/v3/tenants/{tenant_id}` to record deprecations, assign migrations, verify replacement traffic, and save sunset readiness assessments. For advisory GitHub lifecycle previews, install the Phase 4 kit or copy its additional reporter at `integrations/github/public-repo/integrations/github/pr_impact.py` and set `API_IMPACT_LIFECYCLE=true`. Set `API_IMPACT_REPORT_ENVIRONMENT=legacy` for v1 collectors. Email and webhook delivery require configured adapters. [Lifecycle APIs, policy rules, and examples](docs/phase-4.md)
 
 ## Use Phase 2 field intelligence
 

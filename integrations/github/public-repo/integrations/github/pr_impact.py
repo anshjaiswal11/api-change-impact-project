@@ -391,9 +391,22 @@ def lifecycle_lines(
             f"  - Confirmed consumers {int(row['confirmed'])} · Observed {int(row['observed'])}"
             f" · Unknown {int(row['unknown'])} · No recent evidence {int(row['no_recent_evidence'])}",
             f"  - Tracked migrations outstanding {int(row['outstanding_migrations'])}"
-            f" · Readiness {_code(row.get('readiness') or 'no saved assessment')}",
+            f" · Last saved readiness {_code(row.get('readiness') or 'no saved assessment')}",
             f"  - {_code(row['action'])}",
         ])
+        progress = row.get("migrations") or {}
+        if progress:
+            lines.append(
+                f"  - Verified {int(progress.get('migration_verified', 0))}"
+                f" · Reported complete {int(progress.get('migration_reported_complete', 0))}"
+                f" · In progress {int(progress.get('migration_in_progress', 0))}"
+                f" · Blocked {int(progress.get('migration_blocked', 0))}"
+            )
+        replacement = change.get("replacement")
+        if replacement:
+            target = " ".join(filter(None, (replacement.get("method"), replacement.get("path_template"),
+                                              replacement.get("pointer"))))
+            lines.append(f"  - Replacement {_code(target or replacement['kind'])} · Version {_code(replacement['api_version'])}")
         if change.get("sunset_on"):
             lines.append(f"  - Sunset {_code(change['sunset_on'])}")
         if change.get("previous_sunset_on"):

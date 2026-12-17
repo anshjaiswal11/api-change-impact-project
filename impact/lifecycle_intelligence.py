@@ -127,11 +127,15 @@ def verify_replacement(
         reasons.append("There are too few observed interactions with the replacement after reported completion.")
     if window.freshness(new.last_use) != "fresh":
         reasons.append("Replacement evidence is missing or older than seven days.")
+    incomplete = old.evidence.observations_in_window - old.evidence.captures_in_window
+    if incomplete:
+        reasons.append("Old response field capture is incomplete after reported completion.")
     if old.observed_since or any(when >= migration.reported_at for when in old.evidence.confirmations.values()):
         reasons.append("The old component has observations or new explicit dependency evidence after reported completion.")
     return VerificationResult(
         migration=migration, verified=not reasons, replacement_observations=new.observed_since,
-        old_observations=old.observed_since, checked_at=now, replacement=replacement,
+        old_observations=old.observed_since, incomplete_old_captures=incomplete,
+        checked_at=now, replacement=replacement,
         last_replacement_observed_at=new.last_use, last_old_observed_at=old.last_use,
         minimum_replacement_observations=limits.min_replacement_observations,
         minimum_days_after_report=limits.min_days_after_report, deprecation_revision=deprecation.revision,

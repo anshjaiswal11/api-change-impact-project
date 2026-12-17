@@ -87,10 +87,32 @@ class LifecycleStore(BusinessStore):
             raise BusinessLimit("Announcement and actual removal dates cannot be in the future.")
         if record.status == "sunset_reached" and record.sunset_on > now.date():
             raise BusinessLimit("The scheduled sunset date has not arrived.")
+        if record.plan and record.replacement and record.plan.replacement != record.replacement:
+            raise BusinessLimit("The plan and lifecycle record must identify the same replacement.")
         if record.replacement == record.component or (record.plan and record.plan.replacement == record.component):
             raise BusinessLimit("The replacement must differ from the deprecated component.")
 
-    def _persist_record(self, connection, record: LifecycleRecord):
+    @staticmethod
+    def _verification_requirements(record: LifecycleRecord):
+        plan = record.plan
+        return (plan.replacement, plan.verification) if plan and plan.source == "manual" else None
+
+    def _persist_record(self, connection, record: LifecycleRecord, prior: LifecycleRecord | None = None):
+        if prior and self._verification_requirements(record) != self._verification_requirements(prior):
+            # Reopen progress in the same transaction as the plan change. Preserve past attestations in history.
+            rows = self._execute(connection, """SELECT record_json FROM lifecycle_migrations
+                WHERE tenant_id = ? AND deprecation_id = ? AND status IN ('migration_verified', 'migration_reported_complete')""",
+                (record.tenant_id, str(record.deprecation_id))).fetchall()
+            for (payload,) in rows:
+                progress = MigrationRecord.model_validate_json(payload)
+                reopened = progress.model_copy(update={
+                    "status": "migration_in_progress", "verified_at": None, "reported_at": None,
+                    "updated_at": record.updated_at, "revision": progress.revision + 1,
+                })
+                self._persist_migration(connection, reopened)
+                self._journal(connection, record.tenant_id, progress.migration_id, "verification_invalidated",
+                              {"migration": reopened.model_dump(mode="json"), "deprecation_revision": record.revision})
+
         self._execute(connection, """INSERT INTO lifecycle_records VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT (tenant_id, deprecation_id) DO UPDATE SET status = excluded.status,
             sunset_on = excluded.sunset_on, plan_deadline = excluded.plan_deadline, record_json = excluded.record_json""",
@@ -174,7 +196,7 @@ class LifecycleStore(BusinessStore):
                 "revision": record.revision + 1, "updated_at": now,
             })
             self._validate_record(updated, now)
-            self._persist_record(connection, updated)
+            self._persist_record(connection, updated, record)
             self._journal(connection, tenant, identifier, "updated", updated.model_dump(mode="json"))
             self._notify_declaration(connection, record, updated)
             return updated
@@ -208,7 +230,7 @@ class LifecycleStore(BusinessStore):
                 )
                 record = LifecycleRecord.model_validate(base)
                 self._validate_record(record, now)
-                self._persist_record(connection, record)
+                self._persist_record(connection, record, prior)
                 self._journal(connection, tenant, record.deprecation_id, change.event, {
                     "record": record.model_dump(mode="json"), "baseline_sha256": preview.baseline_sha256,
                     "candidate_sha256": preview.candidate_sha256, "baseline_git_sha": preview.baseline_git_sha,
@@ -331,16 +353,20 @@ class LifecycleStore(BusinessStore):
     def cohort(self, tenant, record):
         with self.evidence._connection() as connection:
             self.evidence._begin_read_snapshot(connection)
-            rows = self._execute(connection, """SELECT record_json FROM lifecycle_migrations
-                WHERE tenant_id = ? AND deprecation_id = ? LIMIT 25001""", (tenant, str(record.deprecation_id))).fetchall()
-            mappings = dict(self._execute(connection, """SELECT consumer_id, customer_id FROM business_consumer_mappings
-                WHERE tenant_id = ? AND service_id = ? AND environment = ? LIMIT 25001""",
-                (tenant, record.service_id, record.environment)))
+            return self._cohort(connection, tenant, record)
+
+    def _cohort(self, connection, tenant, record):
+        rows = self._execute(connection, """SELECT record_json FROM lifecycle_migrations
+            WHERE tenant_id = ? AND deprecation_id = ? ORDER BY migration_id LIMIT 25001""",
+            (tenant, str(record.deprecation_id))).fetchall()
+        mappings = dict(self._execute(connection, """SELECT consumer_id, customer_id FROM business_consumer_mappings
+            WHERE tenant_id = ? AND service_id = ? AND environment = ? LIMIT 25001""",
+            (tenant, record.service_id, record.environment)))
         if max(len(rows), len(mappings)) > 25000:
             raise BusinessLimit("The lifecycle cohort exceeds the synchronous report limit.")
         return [MigrationRecord.model_validate_json(row[0]) for row in rows], mappings
 
-    def save_readiness(self, report: ReadinessReport):
+    def save_readiness(self, report: ReadinessReport, mappings: dict[str, str]):
         payload = report.model_dump_json()
         if len(payload.encode()) > 3_500_000:
             raise BusinessLimit("The lifecycle snapshot exceeds the synchronous export limit.")
@@ -349,6 +375,8 @@ class LifecycleStore(BusinessStore):
             current = self._one(connection, "lifecycle_records", "deprecation_id", tenant, record.deprecation_id, LifecycleRecord)
             if current.revision != record.revision:
                 raise BusinessConflict("The lifecycle record changed during the readiness calculation. Run it again.")
+            if self._cohort(connection, tenant, record) != (report.migrations, mappings):
+                raise BusinessConflict("Consumer mappings or migration progress changed. Run readiness again.")
             index = ReadinessIndexItem(
                 deprecation_id=record.deprecation_id,
                 **report.model_dump(include=set(ReadinessIndexItem.model_fields) - {"deprecation_id"}),
@@ -374,6 +402,10 @@ class LifecycleStore(BusinessStore):
                         if record.sunset_on:
                             yield from build_notifications(record, settings, "sunset_announced", str(record.sunset_on),
                                 "Review this consumer's sunset date.", **scope)
+                    outstanding = row.migration_status != "migration_verified" or row.resumed_after_verification
+                    if outstanding and row.deadline and 0 <= (row.deadline - report.created_at.date()).days <= 14:
+                        yield from build_notifications(record, settings, "deadline_approaching", str(row.deadline),
+                            f"Complete migration by {row.deadline} or contact the migration owner.", **scope)
                     if row.overdue:
                         yield from build_notifications(record, settings, "migration_overdue", str(row.deadline),
                             "Contact the migration owner and review the target date.", **scope)

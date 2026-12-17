@@ -61,6 +61,8 @@ python onboard_customer.py github --repo YOUR_ORG/YOUR_API --spec openapi.json -
 
 Review and merge the setup PR. Existing installations get a configuration check instead of a duplicate setup PR. The workflow reads the OpenAPI file as data from the proposed merge and updates one advisory comment per service. Private same-repo PRs show opaque account IDs. Public, internal, and fork PRs show aggregate counts.
 
+For a Phase 4 backend, set the GitHub Actions variable `API_IMPACT_LIFECYCLE=true` to include an advisory deprecation preview. Set `API_IMPACT_REPORT_ENVIRONMENT=legacy` for the v1 collector in this kit, or use your Phase 2 collector's environment. A proposed sunset produces a preview only. Recording the applied change requires a tenant administrator.
+
 ## Verify your first impact comment
 
 Open a draft PR that removes a response field you observed or changes its type in the bundled spec. Keep the running API unchanged during the test. Compare the comment with recent authenticated traffic on the matching route. The report distinguishes confirmed dependencies, field exposure, and unknown dependency. To refresh a PR after collecting more evidence, select Actions → API customer impact → Run workflow and enter its PR number.

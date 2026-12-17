@@ -176,8 +176,8 @@ def compare_lifecycle(diff: ContractDiff, query: LifecycleQuery) -> LifecyclePre
                     and component_key(replacement) in after
                 ):
                     events.append(current.event("replacement_introduced"))
-            if len(events) > 300:
-                raise InvalidSpec("Split the lifecycle comparison into documents with at most 300 lifecycle changes.")
+        if len(events) > 300:
+            raise InvalidSpec("Split the lifecycle comparison into documents with at most 300 lifecycle changes.")
     except InvalidSpec:
         raise
     except (ValidationError, ValueError, TypeError, KeyError, AttributeError):

@@ -215,6 +215,7 @@ class VerificationResult(StrictModel):
     verified: bool
     replacement_observations: int
     old_observations: int
+    incomplete_old_captures: int = 0
     last_replacement_observed_at: Timestamp | None
     last_old_observed_at: Timestamp | None
     minimum_replacement_observations: int
@@ -286,7 +287,7 @@ class ReadinessReport(StrictModel):
 class NotificationSettings(StrictModel):
     channels: list[Channel] = Field(default_factory=lambda: ["in_app"], min_length=1, max_length=3)
     template: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=900)] = (
-        "{event}: {component}. Sunset: {sunset}. Action: {action}. Documentation: {documentation}."
+        "{event}: {component}. Announced: {announcement}. Sunset: {sunset}. Action: {action}. Documentation: {documentation}."
     )
 
 

@@ -271,3 +271,78 @@ def test_adapter_delivery_uses_a_stable_idempotency_key_and_retention_preserves_
     assert removed.json() == {"lifecycle_readiness": 1, "lifecycle_notifications": 1}
     assert backend.get(f"{DEPS}/{record['deprecation_id']}", headers=auth(READER)).status_code == 200
     assert backend.get(f"{DEPS}/{record['deprecation_id']}/history", headers=auth(READER)).json()["items"]
+
+
+def test_readiness_rejects_concurrent_progress_changes(backend, monkeypatch):
+    provision(backend)
+    identifier = manual(backend)["deprecation_id"]
+    save = LifecycleStore.save_readiness
+
+    def concurrent_change(store, report, mappings):
+        backend.post(MIGRATIONS, headers=auth(ADMIN), json={
+            "deprecation_id": identifier, "consumer_id": "new-consumer",
+        }).raise_for_status()
+        save(store, report, mappings)
+
+    monkeypatch.setattr(LifecycleStore, "save_readiness", concurrent_change)
+    result = backend.post(f"{READINESS}/{identifier}", headers=auth(ADMIN), json={})
+    assert result.status_code == 409
+    assert backend.get(f"{READINESS}/{identifier}", headers=auth(READER)).status_code == 404
+
+
+def test_incomplete_old_field_capture_cannot_verify_migration(backend):
+    provision(backend)
+    old_field = dict(component("/old"), kind="response_field", pointer="/name")
+    record = manual(backend, component=old_field, plan={
+        "replacement": component("/next"), "instructions": "Read the new resource.",
+        "verification": {"min_days_after_report": 0, "min_replacement_observations": 1},
+    })
+    migration = backend.post(MIGRATIONS, headers=auth(ADMIN), json={
+        "deprecation_id": record["deprecation_id"], "consumer_id": "partial",
+    }).json()
+    url = f"{MIGRATIONS}/{migration['migration_id']}"
+    backend.patch(url, headers=auth(ADMIN), json={"status": "migration_reported_complete"}).raise_for_status()
+    post_evidence(backend, dict(live_event("partial"), response_fields=None), live_event("partial", "/next"))
+    check = backend.post(f"{url}/verify", headers=auth(ADMIN), json={"attestation": "TEST-coverage"}).json()
+    assert not check["verified"]
+    assert check["incomplete_old_captures"] == 1
+    assert check["migration"]["status"] == "migration_reported_complete"
+
+
+def test_replacement_and_policy_changes_require_new_verification(backend):
+    provision(backend)
+    plan = {
+        "replacement": component("/next"), "instructions": "Switch to the new route.",
+        "verification": {"min_days_after_report": 0, "min_replacement_observations": 1},
+    }
+    record = manual(backend, plan=plan)
+    identifier = record["deprecation_id"]
+    migration = backend.post(MIGRATIONS, headers=auth(ADMIN), json={
+        "deprecation_id": identifier, "consumer_id": "verified",
+        "target_on": (utc().date() + timedelta(days=5)).isoformat(),
+    }).json()
+    url = f"{MIGRATIONS}/{migration['migration_id']}"
+    for _ in range(2):
+        backend.post(f"{READINESS}/{identifier}", headers=auth(ADMIN), json={}).raise_for_status()
+    notes = backend.get(NOTIFICATIONS, headers=auth(READER)).json()["items"]
+    reminders = [n for n in notes if n["event"] == "deadline_approaching" and n["consumer_id"] == "verified"]
+    assert len(reminders) == 1 and migration["target_on"] in reminders[0]["message"]
+    backend.patch(url, headers=auth(ADMIN), json={"status": "migration_reported_complete"}).raise_for_status()
+    post_evidence(backend, live_event("verified", "/next"))
+    check = backend.post(f"{url}/verify", headers=auth(ADMIN), json={"attestation": "TEST-change"}).json()
+    assert check["verified"]
+    verified = backend.post(f"{READINESS}/{identifier}", headers=auth(ADMIN), json={}).json()
+    assert verified["verified_percentage"] == 100
+    plan["instructions"] = "Review the new route documentation."
+    backend.patch(f"{DEPS}/{identifier}", headers=auth(ADMIN), json={"plan": plan}).raise_for_status()
+    assert backend.get(url, headers=auth(READER)).json()["status"] == "migration_verified"
+    plan["replacement"] = component("/different")
+    backend.patch(f"{DEPS}/{identifier}", headers=auth(ADMIN), json={"plan": plan}).raise_for_status()
+    reopened = backend.get(url, headers=auth(READER)).json()
+    assert reopened["status"] == "migration_in_progress" and reopened["verified_at"] is None
+    assert reopened["reported_at"] is None
+    assert backend.post(f"{READINESS}/{identifier}", headers=auth(ADMIN), json={}).json()["verified_percentage"] == 0
+    history = backend.get(f"{url}/history", headers=auth(READER)).json()["items"]
+    assert history[0]["event_type"] == "verification_invalidated"
+    archived = backend.get(f"{LIFECYCLE}/readiness-reports/{verified['report_id']}", headers=auth(READER))
+    assert archived.json() == verified

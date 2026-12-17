@@ -9,6 +9,9 @@ SOURCES = {
     "onboard_customer.py": "onboard_customer.py",
     ".github/workflows/api-change-impact.yml": ".github/workflows/api-change-impact.yml",
     "integrations/github/pr_impact.py": "integrations/github/pr_impact.py",
+    "integrations/github/public-repo/integrations/github/pr_impact.py": (
+        "integrations/github/public-repo/integrations/github/pr_impact.py"
+    ),
     "collector/pyproject.toml": "onboarding/collector-pyproject.toml",
     "collector/api_impact_collector/__init__.py": "impact/__init__.py",
     "collector/api_impact_collector/collector.py": "impact/collector.py",

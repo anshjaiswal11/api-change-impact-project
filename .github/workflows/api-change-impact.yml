@@ -37,4 +37,11 @@ jobs:
           API_IMPACT_SERVICE_ID: ${{ vars.API_IMPACT_SERVICE_ID }}
           API_IMPACT_SPEC_PATH: ${{ vars.API_IMPACT_SPEC_PATH }}
           API_IMPACT_LOOKBACK_DAYS: ${{ vars.API_IMPACT_LOOKBACK_DAYS }}
-        run: python3 -I integrations/github/pr_impact.py
+          API_IMPACT_LIFECYCLE: ${{ vars.API_IMPACT_LIFECYCLE }}
+          API_IMPACT_REPORT_ENVIRONMENT: ${{ vars.API_IMPACT_REPORT_ENVIRONMENT }}
+        run: |
+          if [ "$API_IMPACT_LIFECYCLE" = true ]; then
+            python3 -I integrations/github/public-repo/integrations/github/pr_impact.py
+          else
+            python3 -I integrations/github/pr_impact.py
+          fi

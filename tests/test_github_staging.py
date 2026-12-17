@@ -128,7 +128,11 @@ def test_public_lifecycle_preview_is_advisory_and_never_uses_tenant_credential(r
                 return super().request(method, path, payload)
             self.requests.append((method, path, payload))
             return {"baseline_git_sha": BASE, "candidate_git_sha": MERGE, "findings": [{
-                "change": {"event": "deprecated", "component": {"api_version": "v1", "method": "GET", "path_template": "/orders"}},
+                "change": {
+                    "event": "deprecated", "component": {"api_version": "v1", "method": "GET", "path_template": "/orders"},
+                    "replacement": {"api_version": "v2", "method": "GET", "path_template": "/next"},
+                },
+                "migrations": {"migration_verified": 1, "migration_blocked": 2},
                 "confirmed": 2, "observed": 1, "unknown": 1, "no_recent_evidence": 0, "outstanding_migrations": 2,
                 "readiness": "at_risk", "action": "Verify consumer migrations.", "deprecation_id": REPORT_ID,
                 "revenue": {"hidden": "do-not-publish"},
@@ -148,6 +152,7 @@ def test_public_lifecycle_preview_is_advisory_and_never_uses_tenant_credential(r
     body = pr.comments[0][1]
     assert "Deprecation and migration preview" in body and "at_risk" in body
     assert "Confirmed consumers 2" in body and "do-not-publish" not in body
+    assert "GET /next" in body and "Verified 1" in body and "Blocked 2" in body
 
 
 def test_private_same_repository_preview_shares_only_opted_in_currency_totals(reporter):

@@ -36,13 +36,18 @@ def _compare(diff: ContractDiff, query: LifecycleQuery) -> LifecyclePreview:
         raise HTTPException(status_code=503, detail=str(exc), headers={"Retry-After": "5"}) from None
 
 
-def _record_snapshot(store: LifecycleStore, tenant: str, identifier: UUID, request: ReportRequest) -> ReadinessReport:
+def _record_snapshot(
+    store: LifecycleStore, tenant: str, identifier: UUID, request: ReportRequest, *, save: bool = False,
+) -> ReadinessReport:
     record = store.record(tenant, identifier)
     billing = store.report(tenant, request.business_report_id) if request.business_report_id else None
     if billing and (billing.service_id, billing.environment) != (record.service_id, record.environment):
         raise BusinessLimit("Choose a business report for the same service and environment.")
     migrations, mappings = store.cohort(tenant, record)
-    return readiness(store.evidence, record, migrations, mappings, request, datetime.now(timezone.utc), billing)
+    report = readiness(store.evidence, record, migrations, mappings, request, datetime.now(timezone.utc), billing)
+    if save:
+        store.save_readiness(report, mappings)
+    return report
 
 
 def add_lifecycle_routes(
@@ -155,9 +160,7 @@ def add_lifecycle_routes(
 
     @router.post("/lifecycle/sunset-readiness/{deprecation_id}", status_code=201, dependencies=[Depends(admin)])
     def save_snapshot(tenant_id: OpaqueId, deprecation_id: UUID, request: ReportRequest) -> ReadinessReport:
-        report = _record_snapshot(store, tenant_id, deprecation_id, request)
-        store.save_readiness(report)
-        return report
+        return _record_snapshot(store, tenant_id, deprecation_id, request, save=True)
 
     @router.get("/lifecycle/sunset-readiness/{deprecation_id}", dependencies=[Depends(role)])
     def latest(tenant_id: OpaqueId, deprecation_id: UUID) -> ReadinessReport:
