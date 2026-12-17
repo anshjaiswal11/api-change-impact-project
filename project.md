@@ -34,13 +34,19 @@ Phase 4 adds a tenant-scoped lifecycle inventory for API versions, endpoints, pa
 
 The trusted GitHub workflow can show a read-only lifecycle preview. The notification outbox supports in-app records and delivery adapter interfaces. Live pilot verification, operational scheduling, and provider-backed email or webhook delivery remain rollout work. [Phase 4 architecture, API, and readiness rules](docs/phase-4.md)
 
+## Phase 5 runtime health and incident diagnostics
+
+Phase 5 adds an optional runtime collector to each supported framework. It measures successful requests, failures, and latency on selected routes. Private diagnostics compare service, endpoint, API version, consumer, and mapped customer cohorts. A release engineer can investigate a spike, check deployment timing, review related contract changes and lifecycle records, and track an incident through human-confirmed resolution.
+
+The dashboard API includes coverage, heuristic health contributions, and observed error budgets. The scheduled evaluator and external deliveries require configuration. Historical field observations cannot supply missing request durations or failures. Live pilot traffic, alert delivery, and production capacity still need validation. This work remains in the PDF's Pilot stage. [Phase 5 architecture, example reports, and rollout](docs/phase-5.md)
+
 ## What this project does
 
 API Change Impact helps B2B software teams review API changes before they merge. A contract comparison can flag a removed field or a changed type. This project connects that change to evidence from deployed APIs so the reviewer can see which integrations received the field, which have a confirmed dependency, and where the team needs more evidence.
 
 For example, a pull request may remove portal.isActive. The report can show that an account called the endpoint in the review window and that none of its observed responses contained the field. That gives the reviewer an account to investigate. A dependency can be confirmed separately with a client integration test, a client-side signal, or a customer confirmation.
 
-The broader product in the strategy PDF also covers customer-level API health and support diagnostics. The current release focuses on pre-merge review and works alongside existing monitoring and debugging tools. The initial buyer described in the PDF is an engineering leader at a B2B SaaS company with active customer or partner integrations. Engineering and API owners use the review output. Support teams are a later audience for customer-safe diagnostics.
+The broader product in the strategy PDF also covers customer-level API health and support diagnostics. The backend connects pre-merge review with post-deployment diagnostics and works alongside existing monitoring and debugging tools. The initial buyer described in the PDF is an engineering leader at a B2B SaaS company with active customer or partner integrations. Engineering and API owners use the review output. Support teams are a later audience for customer-safe diagnostics.
 
 ## How it works
 

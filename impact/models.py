@@ -161,6 +161,35 @@ class ScopedConfirmation(ScopedEvidence):
 FieldEvidenceEvent = Annotated[InteractionObservation | ScopedConfirmation, Field(discriminator="kind")]
 
 
+ApiVersion = Annotated[str, Field(pattern=r"^[A-Za-z0-9_.+-]{1,80}$")]
+FailureKind = Literal["timeout", "connection", "application"]
+
+
+class RuntimeEvent(StrictModel):
+    event_id: UUID
+    service_id: OpaqueId | None = None
+    environment: Environment
+    consumer_id: OpaqueId | None = None
+    method: Method
+    path_template: Route
+    api_version: ApiVersion | None = None
+    observed_at: IsoTimestamp
+    status_code: int | None = Field(default=None, strict=True, ge=100, le=599)
+    duration_ms: float = Field(strict=True, ge=0, le=86_400_000, allow_inf_nan=False)
+    error: FailureKind | None = None
+    sample_rate: float = Field(default=1, strict=True, gt=0, le=1, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def require_outcome(self):
+        if self.status_code is None and self.error is None:
+            raise ValueError("Provide the final HTTP status or a failure category.")
+        return self
+
+
+class RuntimeBatch(StrictModel):
+    events: list[RuntimeEvent] = Field(min_length=1, max_length=500)
+
+
 class InteractionBatch(StrictModel):
     events: list[FieldEvidenceEvent] = Field(min_length=1, max_length=500)
 

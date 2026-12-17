@@ -1,10 +1,16 @@
 # API Change Impact
 
-A backend for release reviewers who need to know which customer integrations a REST API change could affect. It compares bundled OpenAPI specifications with oasdiff and joins findings to privacy-conscious evidence in PostgreSQL or SQLite. It provides field-level evidence, tenant-scoped business impact, and deprecation, migration, and sunset readiness tracking.
+A backend for release reviewers who need to know which customer integrations a REST API change could affect. It compares bundled OpenAPI specifications with oasdiff and joins findings to privacy-conscious evidence in PostgreSQL or SQLite. It provides field-level evidence, tenant-scoped business impact, deprecation and migration tracking, and runtime health diagnostics for operators.
 
-[Project overview and roadmap status](project.md) · [Phase 1 architecture and rollout](docs/phase-1.md) · [Phase 2 collector, API, and migration guide](docs/phase-2.md) · [Phase 3 business impact guide](docs/phase-3.md) · [Phase 4 lifecycle and migration guide](docs/phase-4.md)
+[Project overview and roadmap status](project.md) · [Phase 1 architecture and rollout](docs/phase-1.md) · [Phase 2 collector, API, and migration guide](docs/phase-2.md) · [Phase 3 business impact guide](docs/phase-3.md) · [Phase 4 lifecycle and migration guide](docs/phase-4.md) · [Phase 5 runtime health guide](docs/phase-5.md)
 
 The hosted backend source is at the repository root. The separate [live Orders demo](demos/live-orders/README.md) can be deployed from its own directory. [Express and public GitHub pilot integrations](integrations/README.md) are included as reference code.
+
+## Monitor API health and customer failures
+
+Phase 5 adds an opt-in runtime stream for FastAPI and Express. Apply migration 6, bind the service to a tenant, and enable approved route templates. The collector sends request duration, status, and an optional pseudonymous identity to `POST /v1/services/{service_id}/telemetry`. Existing field evidence remains separate.
+
+Read `GET /v3/tenants/{tenant_id}/runtime/dashboard?service_id=orders&environment=production` with a private tenant token. An admin can run `POST /evaluate` under the same runtime prefix and query parameters to compare latency, traffic, and failures with a baseline, review anomalies, and group them into incidents. Continuous evaluation requires a scheduler. The included GitHub Actions job is disabled by default. [Setup, endpoint reference, scoring, and examples](docs/phase-5.md)
 
 ## Use Phase 4 lifecycle management
 

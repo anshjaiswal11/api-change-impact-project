@@ -1,0 +1,315 @@
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
+from time import perf_counter
+from uuid import uuid4
+
+import pytest
+
+from impact.runtime_metrics import detect
+from impact.runtime_models import Policy, Scope
+from impact.runtime_store import Sample
+from test_api import SERVICE, specs
+from test_business_impact import (
+    ADMIN, OTHER, OTHER_ADMIN, OTHER_READER, READER, TENANT, account, insert, map_consumer, provision, save_report,
+)
+from test_phase1_history import analyze, auth, backend, database, register
+
+
+ROOT = f"{TENANT}/runtime"
+TELEMETRY = f"{SERVICE}/telemetry"
+INGEST = "i" * 43
+REPORT = "r" * 43
+
+
+def now():
+    return datetime.now(timezone.utc)
+
+
+def event(age=60, **changes):
+    return dict({
+        "event_id": str(uuid4()), "service_id": "orders", "environment": "production",
+        "observed_at": (now() - timedelta(seconds=age)).isoformat(), "consumer_id": "consumer_a",
+        "method": "GET", "path_template": "/orders/{id}", "status_code": 200, "duration_ms": 10,
+        "api_version": "v2",
+    }, **changes)
+
+
+def send(client, events, token=INGEST):
+    return client.post(TELEMETRY, headers=auth(token), json={"events": events})
+
+
+@pytest.fixture
+def api(backend):
+    provision(backend)
+    register(backend, INGEST, REPORT)
+    return backend
+
+
+def call(client, path, method="GET", *, token=ADMIN, code=200, body=None, **params):
+    result = client.request(method, ROOT + path, headers=auth(token), params={"service_id": "orders", **params}, json=body)
+    assert result.status_code == code, result.text
+    assert result.headers["cache-control"] == "no-store"
+    return result.json()
+
+
+def test_ingestion_auth_idempotency_atomicity_and_retention(api):
+    original = event()
+    assert send(api, [original], REPORT).status_code == 401
+    assert send(api, [original], ADMIN).status_code == 401
+    assert api.post("/v1/services/other/telemetry", headers=auth(INGEST), json={"events": [original]}).status_code == 401
+    for change in ({"duration_ms": "2"}, {"duration_ms": -1}, {"path_template": "/orders?token=secret"},
+                   {"service_id": "other"}, {"headers": "secret"}, {"observed_at": "2026-12-17T10:00:00"},
+                   {"observed_at": (now() + timedelta(days=1)).isoformat()}, {"status_code": None}):
+        invalid = send(api, [original | change])
+        assert invalid.status_code == 422 and "secret" not in invalid.text
+    assert send(api, [original] * 501).status_code == 422
+    assert send(api, [original, original]).json() == {"inserted": 1, "duplicates": 1}
+    assert send(api, [event(), original | {"status_code": 500}]).status_code == 409
+    assert send(api, [original]).json()["duplicates"] == 1
+    call(api, "/metrics", token=INGEST, code=401)
+    call(api, "/evaluate", "POST", token=READER, code=403)
+    provision(api, OTHER, "other", OTHER_ADMIN, OTHER_READER)
+    assert api.get(f"{OTHER}/runtime/metrics?service_id=orders", headers=auth(OTHER_READER)).status_code == 404
+    call(api, "/metrics", service_id="other", code=404)
+    assert call(api, "/metrics", token=READER)["items"][0]["observed"]["requests"] == 1
+    assert call(api, "/metrics", environment="test")["items"][0]["health"]["score"] is None
+    older = event(2 * 86400)
+    assert send(api, [older]).status_code == 200
+    call(api, "/policy", "PUT", body={"retention_days": 1})
+    assert call(api, "/telemetry", "DELETE")["deleted"] == 1
+    call(api, "/policy", "PUT", body={"retention_days": 30})
+    assert send(api, [older]).status_code == 409
+
+
+def test_distribution_errors_and_slo(api):
+    events = [event(duration_ms=i, status_code=500 if i <= 5 else 404 if i <= 10 else 200)
+              for i in range(1, 101)]
+    events[0]["error"] = "application"
+    events[1].update(error="connection", status_code=None)
+    events[2].update(error="timeout", status_code=None)
+    assert send(api, events).json()["inserted"] == 100
+    for window in ("1m", "5m", "15m", "1h", "24h", "7d"):
+        row = call(api, "/metrics/endpoints", window=window)
+        if window == "1m":
+            assert not row["items"][0]["observed"]["requests"]
+    item = row["items"][0]
+    data = item["observed"]
+    assert [data[f"p{p}_ms"] for p in (50, 90, 95, 99)] == [50, 90, 95, 99]
+    assert data["average_ms"] == 50.5 and data["min_ms"] == 1 and data["max_ms"] == 100
+    assert data["success_rate"] == .9 and data["error_rate"] == .1
+    assert data["rate_5xx"] == .03 and data["rate_4xx"] == .05
+    assert data["timeouts"] == data["connection_failures"] == data["application_errors"] == 1
+    score = item["health"]
+    assert score["score"] == round(sum(v or 0 for v in score["contributions"].values()), 2)
+    assert call(api, "/health", api_version="unknown")["items"][0]["health"]["status"] == "insufficient_data"
+    call(api, "/slo", "POST", body={"availability": .95, "max_p95_ms": 80, "kind": "customer_sla_reference"})
+    budget = call(api, "/slo/error-budget")
+    assert budget["allowed_failures"] == 5 and budget["consumed_fraction"] == 2
+    assert budget["exhausted"] and budget["sla_compliance"] == "unassessed"
+    assert set(budget["breaches"]) == {"availability", "p95_ms", "rate_5xx"}
+
+
+def test_low_volume_and_traffic_detection():
+    end = now()
+    scope = Scope(service_id="orders")
+    sample = Sample(end, "GET", "/health", "v1", "one", None, 200, 10, None, 1)
+    prior = sample._replace(at=end - timedelta(minutes=6))
+    assert detect([prior], [sample._replace(status=500)], end, Policy(), scope) == []
+    drops = detect([prior] * 20, [], end, Policy(), scope)
+    assert drops and all(a.metric == "requests" and a.observed == 0 for a in drops)
+    spikes = detect([prior] * 20, [sample] * 40, end, Policy(), scope)
+    assert any(a.group == "service" and a.observed == 40 for a in spikes)
+    assert not detect([prior] * 20, [sample._replace(sampling=.5)] * 40, end, Policy(), scope)
+
+
+def test_evaluation_alerts_deployment_and_customer_correlation(api, specs):
+    insert(api, account("paying", "120"))
+    map_consumer(api, "paying", "consumer_a", environment="production")
+    technical = analyze(api, specs, field_level=True, environment="production", candidate_git_sha="a" * 40)
+    business = save_report(api, technical["report_id"])
+    component = {"kind": "endpoint", "api_version": "v2", "method": "GET", "path_template": "/orders/{id}"}
+    dep = api.post(f"{TENANT}/lifecycle/deprecations", headers=auth(ADMIN), json={
+        "service_id": "orders", "component": component, "status": "deprecated",
+    }).json()
+    release = {"deployment_id": "deploy1", "version": "v2", "commit_sha": "a" * 40, "status": "success",
+               "deployed_at": (now() - timedelta(seconds=300)).isoformat(), "technical_report_id": technical["report_id"]}
+    call(api, "/deployments", "POST", body=release)
+    call(api, "/deployments", "POST", body=release)
+    call(api, "/deployments", "POST", body=release | {"commit_sha": "b" * 40}, code=409)
+    call(api, "/policy", "PUT", body={"channels": ["in_app", "webhook"]})
+    earlier = [event(400) for _ in range(30)]
+    failed = [event(status_code=503, duration_ms=900) for _ in range(30)]
+    peers = [event(consumer_id="consumer_b") for _ in range(30)]
+    assert send(api, earlier + failed + peers).json()["inserted"] == 90
+    result = call(api, "/evaluate", "POST")
+    found = {(a["group"], a["metric"]) for a in result["anomalies"]}
+    assert {("endpoint", "rate_5xx"), ("service", "p95_ms"), ("service", "p99_ms"),
+            ("consumer", "error_rate"), ("customer", "error_rate"), ("version", "requests")} <= found
+    context = result["incident_hypothesis"]
+    assert context["affected_customers"] == ["paying"] and context["affected_consumers"] == ["consumer_a"]
+    assert context["contract_changes"][0]["report_id"] == technical["report_id"]
+    assert context["business_context"]["business_report_id"] == business["report_id"]
+    assert context["lifecycle"][0]["deprecation_id"] == dep["deprecation_id"]
+    assert "causation" in context["hypothesis"]
+    comparison = call(api, "/deployments/deploy1")
+    assert set(comparison["potential_regressions"]) == {"p95_ms", "p99_ms", "rate_5xx"}
+    assert comparison["related_anomalies"]
+    assert comparison["pre_health"]["score"] > comparison["post_health"]["score"]
+    alerts = call(api, "/alerts", limit=100)["items"]
+    assert any(a["condition"] == "budget_exhausted" for a in alerts)
+    call(api, "/alerts", "POST")
+    assert len(call(api, "/alerts", limit=100)["items"]) == len(alerts)
+    identifier = alerts[0]["alert_id"]
+    url = f"/alerts/{identifier}"
+    call(api, url, "PATCH", body={"status": "acknowledged"})
+    call(api, url, "PATCH", body={"status": "resolved"})
+    deliveries = call(api, "/deliveries", alert_id=identifier)["items"]
+    assert {item["event"] for item in deliveries} == {"triggered", "resolved"}
+    pending = next(note for note in deliveries if note["status"] == "pending")
+    retry = f"/deliveries/{pending['notification_id']}/retry"
+    for attempt in range(1, 4):
+        response = call(api, retry, "POST")
+        assert response["attempts"] == attempt and response["status"] == "failed"
+    call(api, retry, "POST", code=409)
+    call(api, "/evaluate", "POST")
+    assert len(call(api, "/alerts", limit=100)["items"]) == len(alerts)
+    ids = [a["anomaly_id"] for a in result["anomalies"][:2]]
+    incident = call(api, "/incidents", "POST", code=201, body={
+        "anomaly_ids": ids, "severity": "medium", "summary": "Investigate increased order failures.",
+    })
+    path = f"/incidents/{incident['incident_id']}"
+    assert call(api, path, token=READER)["tenant_id"] == "workspace_a"
+    call(api, path, "PATCH", body={"status": "closed"}, code=409)
+    call(api, path, "PATCH", body={"status": "investigating", "severity": "critical"})
+    customer = call(api, "/metrics/customers")["items"][0]
+    assert customer["observed"]["rate_5xx"] == 1 and customer["open_incident_ids"] == [incident["incident_id"]]
+    assert call(api, "/metrics/consumers", limit=1)["next_offset"] == 1
+    assert call(api, "/dashboard")["open_incidents"][0]["severity"] == "critical"
+    historical_end = now().isoformat()
+    call(api, path, "PATCH", body={"status": "resolved"}, code=422)
+    assert call(api, path + "/resolve", "POST", body={"resolution_notes": "Verified recovery."})["resolved_at"]
+    assert call(api, path, "PATCH", body={"status": "closed"})["status"] == "closed"
+    assert call(api, "/incidents", status="closed")["items"]
+    assert call(api, "/metrics", end=historical_end)["items"][0]["health"]["active_incidents"] == 1
+    assert call(api, "/metrics")["items"][0]["health"]["active_incidents"] == 0
+    call(api, f"/anomalies/{ids[0]}", "PATCH", body={"status": "resolved"})
+    assert call(api, f"/anomalies/{ids[0]}")["status"] == "resolved"
+
+
+def test_runtime_concurrent_batches_and_load(api):
+    batch = [event() for _ in range(500)]
+    start = perf_counter()
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        results = list(pool.map(lambda _: send(api, batch).json(), range(3)))
+    assert sum(row["inserted"] for row in results) == 500
+    for _ in range(19):
+        assert send(api, [event() for _ in range(500)]).json()["inserted"] == 500
+    loaded = perf_counter()
+    assert call(api, "/metrics")["items"][0]["observed"]["requests"] == 10000
+    print(f"Runtime 10k ingest {loaded - start:.3f}s, metrics {perf_counter() - loaded:.3f}s")
+
+
+
+def test_ingestion_quota_and_long_objective_window(api, database, monkeypatch):
+    from impact import runtime_store
+    from impact.store import EvidenceStore
+
+    fixed = now()
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return fixed
+
+    monkeypatch.setattr(runtime_store, "datetime", Clock)
+    store = EvidenceStore(*database)
+    with store._connection() as conn:
+        store._execute(conn, "INSERT INTO runtime_ingestion_limits VALUES (?, ?, 600)",
+                       ("orders", int(fixed.timestamp()) // 60))
+        # Generate a long analytical window in SQL, independently of collector performance.
+        store._execute(conn, """WITH RECURSIVE series(i) AS (
+            SELECT 1 UNION ALL SELECT i + 1 FROM series WHERE i < 100001
+        ) INSERT INTO runtime_events
+        SELECT 'orders', CAST(i AS TEXT), 'production', ?, 'GET', '/orders', NULL, NULL,
+            CASE WHEN i <= 10 THEN 500 ELSE 200 END, i, NULL, 1.0 FROM series""",
+            ((fixed - timedelta(hours=2)).isoformat(),))
+    result = send(api, [event()])
+    assert result.status_code == 429 and result.headers["retry-after"] == "60"
+    budget = call(api, "/slo/error-budget")
+    assert budget["observed"]["p95_ms"] == 95001
+    assert budget["observed"]["requests"] == 100001 and budget["observed"]["failed"] == 10
+    assert call(api, "/evaluate", "POST")["health"]["score"] is None
+
+
+def test_webhook_is_scoped_signed_and_retryable(database):
+    import hmac
+    import httpx2
+    from fastapi.testclient import TestClient
+    from impact.api import create_app
+    from impact.runtime_notify import SignedWebhook
+    from test_api import TOKEN
+
+    requests = []
+    key = b"k" * 32
+
+    def receive(request):
+        requests.append(request)
+        return httpx2.Response(307 if len(requests) == 1 else 204, headers={"location": "https://other.test/"})
+
+    hook = SignedWebhook("https://webhook.test/notify", key, transport=httpx2.MockTransport(receive))
+    adapters = {"workspace_a": {"webhook": hook}}
+    app = create_app(api_token=TOKEN, db_path=database[0], database_url=database[1], runtime_adapters=adapters)
+    with TestClient(app, headers=auth(TOKEN)) as client:
+        for tenant, service, admin, reader in (
+            (OTHER, "other", OTHER_ADMIN, OTHER_READER), (TENANT, "orders", ADMIN, READER),
+        ):
+            provision(client, tenant, service, admin, reader)
+            root = tenant + "/runtime"
+
+            def invoke(method, path, body=None):
+                result = client.request(method, root + path, headers=auth(admin), params={"service_id": service}, json=body)
+                assert result.is_success, result.text
+                return result.json()
+
+            invoke("PUT", "/policy", {"channels": ["webhook"]})
+            invoke("POST", "/incidents", {"summary": "Private internal summary", "severity": "high"})
+            identifier = invoke("GET", "/deliveries")["items"][0]["notification_id"]
+            retry = f"/deliveries/{identifier}/retry"
+            assert invoke("POST", retry)["status"] == "failed"
+            if tenant == OTHER:
+                assert not requests
+                continue
+            assert invoke("POST", retry)["status"] == "delivered"
+            assert len(requests) == 2
+            for request in requests:
+                assert request.url.host == "webhook.test"
+                signature = "sha256=" + hmac.digest(key, request.content, "sha256").hex()
+                assert request.headers["x-impact-signature"] == signature
+                assert request.headers["idempotency-key"] == identifier
+                assert b"Private" not in request.content and key not in request.content
+
+
+def test_scheduler_and_deployment_hook(monkeypatch, capsys):
+    from integrations.github import runtime
+
+    calls = []
+    values = {"API_IMPACT_TENANT": "team", "API_IMPACT_SERVICE_ID": "orders",
+              "API_IMPACT_REPORT_ENVIRONMENT": "production", "API_IMPACT_RUNTIME_URL": "https://backend.test",
+              "API_IMPACT_RUNTIME_ADMIN": ADMIN, "GITHUB_RUN_ID": "1234", "API_VERSION": "v1", "GITHUB_SHA": "a" * 40}
+    for key, value in values.items():
+        monkeypatch.setenv(key, value)
+    identifier = str(uuid4())
+
+    def request(self, method, path, body=None):
+        calls.append((method, path, body))
+        assert path.startswith("/v3/tenants/team/runtime/") and "service_id=orders&environment=production" in path
+        return {"anomalies": [], "deleted": 2, "status": "delivered",
+                "items": [{"notification_id": identifier, "attempts": 0}] if "status=pending" in path else []}
+
+    monkeypatch.setattr(runtime.JsonApi, "request", request)
+    for action in ("prune", "evaluate", "deliver", "deployed"):
+        runtime.run(action)
+    assert calls[0][0] == "DELETE" and "/evaluate?" in calls[1][1]
+    assert f"/deliveries/{identifier}/retry" in calls[-2][1]
+    assert calls[-1][2]["deployment_id"] == "1234" and calls[-1][2]["commit_sha"] == "a" * 40
+    assert ADMIN not in capsys.readouterr().out

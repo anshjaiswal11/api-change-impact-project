@@ -62,3 +62,30 @@ test('capture is field-only, bounded by pending requests, and retries preserve I
   invoke(observeInteractionJson({ ...config, sampleRate: 0 }), request, output);
   assert.equal(jobs.length, 0);
 });
+
+test('runtime batches template-only metadata, bounds pending work and drains retries', async (context) => {
+  const { EventEmitter } = require('node:events');
+  const { observeRuntime } = require('../integrations/express/apiImpact');
+  process.env.API_IMPACT_SERVICE_ID = 'orders';
+  process.env.API_IMPACT_INGEST_TOKEN = 'express-runtime-test-token';
+  process.env.API_IMPACT_IDENTITY_KEY = 'express-runtime-pseudonym';
+  const attempts = [];
+  context.mock.method(global, 'fetch', async (url, init) => {
+    assert.match(url, /orders\/telemetry$/);
+    attempts.push(JSON.parse(init.body));
+    return { ok: attempts.length > 1, status: attempts.length > 1 ? 200 : 503 };
+  });
+  const middleware = observeRuntime({ ...config, maxPending: 2 });
+  for (const kind of ['finish', 'close', 'finish']) {
+    const response = Object.assign(new EventEmitter(), { statusCode: 503 });
+    middleware({ method: 'POST', url: '/orders/123?secret=private' }, response, () => {});
+    response.emit(kind);
+    response.emit('close');
+  }
+  await middleware.close();
+  assert.deepEqual(attempts[0], attempts[1]);
+  assert.equal(attempts[0].events[1].error, 'connection');
+  assert.equal(attempts[0].events[0].status_code, 503);
+  assert.deepEqual(middleware.stats(), { queued: 2, delivered: 2, dropped: 1, pending: 0 });
+  assert.doesNotMatch(JSON.stringify(attempts), /actual-internal-id|private|123\?/);
+});

@@ -8,32 +8,36 @@ const blocked = new Set([
   'refreshtoken', 'idtoken', 'credentials', 'credential', 'sessiontoken',
 ]);
 
+async function sendBatch(url, token, body) {
+  for (const delay of [0, 150, 500]) {
+    if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+    try {
+      const result = await fetch(url, {
+        method: 'POST',
+        headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+        body,
+        redirect: 'manual',
+        signal: AbortSignal.timeout(2500),
+      });
+      await result.body?.cancel().catch(() => {});
+      if (result.ok) return true;
+      if (result.status < 500 && result.status !== 429 && result.status !== 408) break;
+    } catch {
+      // Transient delivery failures get a bounded retry with the original event ID.
+    }
+  }
+  return false;
+}
+
 function deliver(maxPending) {
   let pending = 0;
   return (url, token, event) => {
     if (pending >= maxPending) return;
     pending += 1;
     const body = JSON.stringify({ events: [event] });
-    const task = (async () => {
-      for (const delay of [0, 150, 500]) {
-        if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
-        try {
-          const result = await fetch(url, {
-            method: 'POST',
-            headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
-            body,
-            redirect: 'manual',
-            signal: AbortSignal.timeout(2500),
-          });
-          await result.body?.cancel().catch(() => {});
-          if (result.ok) return;
-          if (result.status < 500 && result.status !== 429 && result.status !== 408) break;
-        } catch {
-          // Transient delivery failures get a bounded retry with the original event ID.
-        }
-      }
-      console.warn('API impact delivery failed');
-    })().finally(() => { pending -= 1; });
+    const task = sendBatch(url, token, body).then((ok) => {
+      if (!ok) console.warn('API impact delivery failed');
+    }).finally(() => { pending -= 1; });
     waitUntil(task);
   };
 }
@@ -216,4 +220,93 @@ function observeInteractionJson({
   };
 }
 
-module.exports = { observeAccountJson, observeProbeJson, observeInteractionJson };
+function observeRuntime({
+  path, method = 'GET', environment, apiVersion, accountId, sampleRate = 1,
+  impactUrl = evidenceOrigin, maxPending = 1024,
+}) {
+  const endpoint = new URL(impactUrl);
+  const service = process.env.API_IMPACT_SERVICE_ID;
+  const token = process.env.API_IMPACT_INGEST_TOKEN;
+  if ((endpoint.protocol !== 'https:' && !(endpoint.protocol === 'http:' &&
+      ['localhost', '127.0.0.1', '[::1]'].includes(endpoint.hostname))) ||
+      endpoint.username || endpoint.password || endpoint.hash || endpoint.search ||
+      !service || !/^[A-Za-z0-9_-]{1,64}$/.test(service) || !token || !/^[!-~]{16,}$/.test(token) ||
+      typeof environment !== 'string' || !/^[a-z][a-z0-9_-]{0,31}$/.test(environment) ||
+      typeof path !== 'string' || !/^\/[^\s?#\x00-\x1f\x7f]*$/.test(path) || path.length > 512 ||
+      !/^(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|TRACE)$/.test(method) ||
+      (apiVersion !== undefined && (typeof apiVersion !== 'string' || !/^[A-Za-z0-9_.+-]{1,80}$/.test(apiVersion))) ||
+      !Number.isFinite(sampleRate) || sampleRate < 0 || sampleRate > 1 ||
+      !Number.isInteger(maxPending) || maxPending < 1 || maxPending > 100000) {
+    throw new Error('Invalid runtime collector configuration.');
+  }
+  const url = impactUrl.replace(/\/+$/, '') + '/v1/services/' + service + '/telemetry';
+  const queue = [];
+  const stats = { queued: 0, delivered: 0, dropped: 0 };
+  let pending = 0;
+  let task;
+  let closed = false;
+
+  async function drain() {
+    while (queue.length) {
+      const events = queue.splice(0, 50);
+      const ok = await sendBatch(url, token, JSON.stringify({ events }));
+      pending -= events.length;
+      stats[ok ? 'delivered' : 'dropped'] += events.length;
+    }
+    task = undefined;
+  }
+
+  function collect(request, response, next) {
+    if (closed || request.method !== method || Math.random() >= sampleRate) return next();
+    const start = performance.now();
+    let recorded = false;
+    function finish(error) {
+      if (recorded) return;
+      recorded = true;
+      if (closed || pending >= maxPending) {
+        stats.dropped += 1;
+        return;
+      }
+      let consumer;
+      try {
+        if (accountId) consumer = pseudonymousAccount(request, accountId, true);
+      } catch {
+        // A missing account mapping still permits anonymous request counts.
+      }
+      try {
+        const status = error && !response.headersSent ? null : response.statusCode;
+        if (status !== null && (!Number.isInteger(status) || status < 100 || status > 599)) {
+          stats.dropped += 1;
+          return;
+        }
+        queue.push({
+          event_id: randomUUID(), service_id: service, environment, api_version: apiVersion,
+          consumer_id: consumer, method, path_template: path, observed_at: new Date().toISOString(),
+          status_code: status, duration_ms: performance.now() - start, sample_rate: sampleRate,
+          error,
+        });
+        stats.queued += 1;
+        pending += 1;
+        if (!task) {
+          task = Promise.resolve().then(drain);
+          waitUntil(task);
+        }
+      } catch {
+        if (!task) stats.dropped += 1;
+      }
+    }
+    response.once('finish', () => finish());
+    response.once('close', () => finish('connection'));
+    response.once('timeout', () => finish('timeout'));
+    return next();
+  }
+  collect.stats = () => ({ ...stats, pending });
+  collect.flush = async () => { await task; };
+  collect.close = async () => {
+    closed = true;
+    await task;
+  };
+  return collect;
+}
+
+module.exports = { observeAccountJson, observeProbeJson, observeInteractionJson, observeRuntime };

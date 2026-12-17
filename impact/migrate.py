@@ -184,7 +184,43 @@ LIFECYCLE_INTELLIGENCE = (
     """CREATE INDEX lifecycle_notification_status ON lifecycle_notifications (tenant_id, status, notification_id)""",
 )
 
-MIGRATIONS = (BASE_SCHEMA, REPORT_HISTORY, FIELD_INTELLIGENCE, BUSINESS_INTELLIGENCE, LIFECYCLE_INTELLIGENCE)
+RUNTIME_HEALTH = (
+    """CREATE TABLE runtime_ingestion_limits (
+        service_id TEXT PRIMARY KEY, minute INTEGER NOT NULL, requests INTEGER NOT NULL
+    )""",
+    """CREATE TABLE runtime_events (
+        service_id TEXT NOT NULL, event_id TEXT NOT NULL, environment TEXT NOT NULL, observed_at TEXT NOT NULL,
+        method TEXT NOT NULL, path_template TEXT NOT NULL, api_version TEXT, consumer_id TEXT,
+        status_code INTEGER, duration_ms DOUBLE PRECISION NOT NULL, error TEXT, sample_rate DOUBLE PRECISION NOT NULL,
+        PRIMARY KEY (service_id, event_id)
+    )""",
+    "CREATE INDEX runtime_time ON runtime_events(service_id, environment, observed_at)",
+    "CREATE INDEX runtime_route ON runtime_events(service_id, environment, path_template, method, observed_at)",
+    "CREATE INDEX runtime_consumer ON runtime_events(service_id, environment, consumer_id, observed_at)",
+    """CREATE TABLE runtime_policies (
+        tenant_id TEXT NOT NULL, service_id TEXT NOT NULL, environment TEXT NOT NULL,
+        policy_json TEXT NOT NULL, retained_since TEXT, PRIMARY KEY (tenant_id, service_id, environment),
+        FOREIGN KEY (tenant_id, service_id) REFERENCES business_services(tenant_id, service_id)
+    )""",
+    """CREATE TABLE runtime_records (
+        tenant_id TEXT NOT NULL, service_id TEXT NOT NULL, environment TEXT NOT NULL,
+        kind TEXT NOT NULL, record_id TEXT NOT NULL, group_key TEXT, status TEXT NOT NULL,
+        updated_at TEXT NOT NULL, record_json TEXT NOT NULL,
+        PRIMARY KEY (tenant_id, service_id, environment, kind, record_id),
+        FOREIGN KEY (tenant_id, service_id) REFERENCES business_services(tenant_id, service_id)
+    )""",
+    """CREATE INDEX runtime_recent ON runtime_records
+        (tenant_id, service_id, environment, kind, updated_at DESC, record_id)""",
+    """CREATE INDEX runtime_group ON runtime_records
+        (tenant_id, service_id, environment, kind, group_key, updated_at DESC)""",
+    """CREATE UNIQUE INDEX runtime_open ON runtime_records
+        (tenant_id, service_id, environment, kind, group_key)
+        WHERE kind IN ('anomaly', 'alert') AND status <> 'resolved'""",
+)
+
+MIGRATIONS = (
+    BASE_SCHEMA, REPORT_HISTORY, FIELD_INTELLIGENCE, BUSINESS_INTELLIGENCE, LIFECYCLE_INTELLIGENCE, RUNTIME_HEALTH,
+)
 
 
 def _index_evidence(connection, postgres: bool) -> None:

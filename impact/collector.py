@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager, suppress
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from random import random
+from time import perf_counter
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -17,7 +18,7 @@ from starlette.types import Receive, Scope, Send
 
 from .models import (
     Environment, InteractionObservation, IsoTimestamp, JsonPointer, Method, ObservedField, OpaqueId,
-    ResponseObservation, Route, Status, approve_pointer,
+    ApiVersion, ResponseObservation, Route, RuntimeEvent, Status, approve_pointer,
 )
 
 
@@ -32,7 +33,7 @@ _SHUTDOWN_GRACE = 5
 _CAPTURE_KEY = "api_impact.capture"
 _TRAVERSAL_BUDGET = 8192
 
-Observation = ResponseObservation | InteractionObservation
+Observation = ResponseObservation | InteractionObservation | RuntimeEvent
 PointerRule = list[tuple[str, tuple[str, ...]]]
 
 
@@ -141,6 +142,8 @@ class FastAPICollector:
         sample_rate: float = 1.0,
         observe_from: datetime | None = None,
         observe_until: datetime | None = None,
+        runtime_routes: Sequence[tuple[str, str]] = (),
+        api_version: str | None = None,
     ):
         service_id = _consumer_id.validate_python(service_id)
         url = urlsplit(impact_url)
@@ -169,6 +172,16 @@ class FastAPICollector:
         if start and end and start >= end:
             raise ValueError("The observation window must end after it starts.")
 
+        self._runtime_routes = {_request_key.validate_python(key) for key in runtime_routes}
+        if self._runtime_routes and url.scheme != "https" and url.hostname not in {"localhost", "127.0.0.1", "::1"}:
+            raise ValueError("Runtime telemetry requires HTTPS outside loopback.")
+        if self._runtime_routes and not environment:
+            raise ValueError("Runtime monitoring requires an environment.")
+        self._api_version = TypeAdapter(ApiVersion).validate_python(api_version) if api_version else None
+        self._service_id = service_id
+        self._runtime_url = f"{impact_url.rstrip('/')}/v1/services/{service_id}/telemetry"
+        self._runtime_queue: asyncio.Queue[RuntimeEvent] | None = None
+        self._runtime_stats = _Stats()
         self._environment = environment
         version = "v2" if environment is not None else "v1"
         self._url = f"{impact_url.rstrip('/')}/{version}/services/{service_id}/evidence"
@@ -186,14 +199,70 @@ class FastAPICollector:
         self._request_rules = {_request_key.validate_python(key): _compile(pointers, True) for key, pointers in (request_rules or {}).items()}
 
     def stats(self) -> dict[str, int]:
-        return asdict(self._stats)
+        counts = asdict(self._stats)
+        if self._runtime_routes:
+            counts.update({f"runtime_{key}": value for key, value in asdict(self._runtime_stats).items()})
+        return counts
+
+    def runtime_middleware(self, app):
+        """Install once via app.add_middleware(collector.runtime_middleware)."""
+        async def observe(scope, receive, send):
+            queue = self._runtime_queue
+            if scope["type"] != "http" or queue is None or self._timestamp() is None:
+                return await app(scope, receive, send)
+            start = perf_counter()
+            status = None
+            error = None
+            finished = None
+
+            async def track(message):
+                nonlocal status, finished
+                if message["type"] == "http.response.start":
+                    status = message["status"]
+                await send(message)
+                if message["type"] == "http.response.body" and not message.get("more_body"):
+                    finished = perf_counter()
+
+            try:
+                return await app(scope, receive, track)
+            except BaseException as exc:
+                if finished is None:
+                    if isinstance(exc, TimeoutError):
+                        error = "timeout"
+                    elif isinstance(exc, (ConnectionError, asyncio.CancelledError)):
+                        error = "connection"
+                    else:
+                        error = "application"
+                        status = status or 500
+                raise
+            finally:
+                try:
+                    route = getattr(scope.get("route"), "path_format", None)
+                    if (scope["method"], route) in self._runtime_routes:
+                        identity = scope.get("state", {}).get("api_impact_consumer_id")
+                        try:
+                            consumer = _consumer_id.validate_python(identity)
+                        except ValidationError:
+                            consumer = None
+                        queue.put_nowait(RuntimeEvent(
+                            event_id=uuid4(), service_id=self._service_id, observed_at=datetime.now(timezone.utc),
+                            environment=self._environment, api_version=self._api_version, consumer_id=consumer,
+                            method=scope["method"], path_template=route, status_code=status, error=error,
+                            duration_ms=round(((finished or perf_counter()) - start) * 1000, 3),
+                            sample_rate=self._sample_rate,
+                        ))
+                        self._runtime_stats.queued += 1
+                except Exception:
+                    # A full queue or invalid instrumentation must never change the application outcome.
+                    self._runtime_stats.dropped += 1
+
+        return observe
 
     async def flush(self) -> None:
         """Give queued evidence time to finish before a request-scoped runtime freezes."""
-        queue = self._queue
-        if queue is not None:
-            with suppress(TimeoutError):
-                await asyncio.wait_for(queue.join(), timeout=_SHUTDOWN_GRACE)
+        queues = [q for q in (self._queue, self._runtime_queue) if q is not None]
+        with suppress(TimeoutError):
+            await asyncio.wait_for(asyncio.gather(*(q.join() for q in queues)), timeout=_SHUTDOWN_GRACE)
 
     def route_class(self, base: type[APIRoute] = APIRoute) -> type[APIRoute]:
         collector = self
@@ -326,47 +395,51 @@ class FastAPICollector:
             transport=transport,
         ) as client:
             self._queue = queue
-            worker = asyncio.create_task(self._deliver(queue, client))
+            streams = [(queue, self._url, self._stats)]
+            if self._runtime_routes:
+                self._runtime_queue = asyncio.Queue(maxsize=self._queue_size)
+                streams.append((self._runtime_queue, self._runtime_url, self._runtime_stats))
+            workers = [asyncio.create_task(self._deliver(q, client, url, stats)) for q, url, stats in streams]
             try:
                 yield
             finally:
-                self._queue = None
-                try:
-                    await asyncio.wait_for(queue.join(), timeout=_SHUTDOWN_GRACE)
-                except TimeoutError:
-                    pass
-                finally:
+                self._queue = self._runtime_queue = None
+                with suppress(TimeoutError):
+                    await asyncio.wait_for(asyncio.gather(*(q.join() for q, _, _ in streams)), _SHUTDOWN_GRACE)
+                for worker in workers:
                     worker.cancel()
+                for worker in workers:
                     with suppress(asyncio.CancelledError):
                         await worker
-                    while not queue.empty():
-                        queue.get_nowait()
-                        queue.task_done()
-                        self._stats.dropped += 1
+                for q, _, stats in streams:
+                    while not q.empty():
+                        q.get_nowait()
+                        q.task_done()
+                        stats.dropped += 1
 
-    async def _deliver(self, queue: asyncio.Queue[Observation], client: httpx2.AsyncClient) -> None:
+    async def _deliver(self, queue: asyncio.Queue, client: httpx2.AsyncClient, url: str, stats: _Stats) -> None:
         while True:
             batch = [await queue.get()]
             while len(batch) < _BATCH_SIZE and not queue.empty():
                 batch.append(queue.get_nowait())
             delivered = False
             try:
-                delivered = await self._send(client, batch)
+                delivered = await self._send(client, batch, url)
             finally:
                 if delivered:
-                    self._stats.delivered += len(batch)
+                    stats.delivered += len(batch)
                 else:
-                    self._stats.dropped += len(batch)
+                    stats.dropped += len(batch)
                 for _ in batch:
                     queue.task_done()
 
-    async def _send(self, client: httpx2.AsyncClient, batch: Sequence[Observation]) -> bool:
+    async def _send(self, client: httpx2.AsyncClient, batch: Sequence[Observation], url: str) -> bool:
         payload = {"events": [event.model_dump(mode="json") for event in batch]}
         for delay in _RETRY_DELAYS:
             if delay:
                 await asyncio.sleep(delay)
             try:
-                async with client.stream("POST", self._url, json=payload) as response:
+                async with client.stream("POST", url, json=payload) as response:
                     if response.is_success:
                         return True
                     if response.status_code not in {408, 429} and response.status_code < 500:
