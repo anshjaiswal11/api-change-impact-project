@@ -1,8 +1,18 @@
-// Fixed synthetic identities in an isolated workspace. Never derive a target from a URL.
-export const tenant = '/v3/tenants/sandbox';
-export const runtime = tenant + '/runtime';
-export const service = '/v2/services/orders';
-export const scope = 'service_id=orders&environment=sandbox';
+// Configure only from validated same-origin credentials. Keep the original file format working.
+export let tenant, runtime, service, scope, serviceId;
+export function configure(keys) {
+  const legacy = keys.workspace === 'orders-sandbox' && !keys.tenant_id && !keys.service_id;
+  if (!legacy && (!/^trial_[a-f0-9]{32}$/.test(keys.tenant_id) || !/^svc_[a-f0-9]{32}$/.test(keys.service_id) ||
+      !/^[a-z0-9][a-z0-9_-]{2,39}$/.test(keys.workspace) || typeof keys.demo !== 'boolean')) {
+    throw new Error('Choose a valid workspace backup for this site.');
+  }
+  serviceId = legacy ? 'orders' : keys.service_id;
+  tenant = '/v3/tenants/' + (legacy ? 'sandbox' : keys.tenant_id);
+  runtime = tenant + '/runtime';
+  service = '/v2/services/' + serviceId;
+  scope = 'service_id=' + serviceId + '&environment=sandbox';
+  return legacy;
+}
 export const route = '/orders/{id}';
 
 export function spec(candidate) {
@@ -37,7 +47,7 @@ export async function simulate(call, mode) {
       observed_at: new Date(now - 599000 + i * 1245).toISOString()
     });
   }
-  const data = await call('/v1/services/orders/telemetry', 'ingest', { events });
+  const data = await call('/v1/services/'+serviceId+'/telemetry', 'ingest', { events });
   const evaluation = await call(runtime + '/evaluate?' + scope, 'admin', {});
   return `${data.inserted} test requests added. ${evaluation.anomalies.length} anomalies detected in this evaluation.`;
 }

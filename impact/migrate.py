@@ -218,8 +218,21 @@ RUNTIME_HEALTH = (
         WHERE kind IN ('anomaly', 'alert') AND status <> 'resolved'""",
 )
 
+CONSOLE_WORKSPACES = (
+    """CREATE TABLE console_workspaces (
+        handle TEXT PRIMARY KEY, tenant_id TEXT UNIQUE NOT NULL, service_id TEXT UNIQUE NOT NULL,
+        salt TEXT NOT NULL, demo INTEGER NOT NULL, created_at TEXT NOT NULL,
+        FOREIGN KEY (tenant_id, service_id) REFERENCES business_services(tenant_id, service_id)
+    )""",
+    """CREATE TABLE console_limits (
+        bucket TEXT PRIMARY KEY, expires INTEGER NOT NULL, hits INTEGER NOT NULL
+    )""",
+    "CREATE INDEX console_limits_expiry ON console_limits (expires)",
+)
+
 MIGRATIONS = (
     BASE_SCHEMA, REPORT_HISTORY, FIELD_INTELLIGENCE, BUSINESS_INTELLIGENCE, LIFECYCLE_INTELLIGENCE, RUNTIME_HEALTH,
+    CONSOLE_WORKSPACES,
 )
 
 

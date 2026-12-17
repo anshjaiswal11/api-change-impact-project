@@ -8,7 +8,7 @@ The hosted backend source is at the repository root. The separate [live Orders d
 
 ## Try the manual test console
 
-The [hosted sandbox](https://api-impact-console.vercel.app/) serves the browser UI and the FastAPI backend together. It uses an isolated Orders service with synthetic accounts. You need the private Orders workspace file to connect. Select **Run test** to generate requests, **Customers** to inspect their impact, or **Contracts** to compare two OpenAPI documents. The [manual testing guide](docs/console.md) covers access, examples, persistence and deployment.
+Open the [hosted console](https://api-impact-console.vercel.app/) and create a private test workspace with a name and password. Keep **Start with sample data** checked for an Orders API demo, or clear it to start empty and connect a test API. Return using **Sign in**. A downloadable access file is optional. The [manual testing guide](docs/console.md) covers backup, isolation, and setup.
 
 ## Monitor API health and customer failures
 
