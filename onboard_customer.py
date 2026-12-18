@@ -18,7 +18,11 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 DEFAULT_ORIGIN = "https://api-change-impact.vercel.app"
 KIT_ROOT = Path(__file__).resolve().parent
-WORKFLOW_FILES = (".github/workflows/api-change-impact.yml", "integrations/github/pr_impact.py")
+WORKFLOW_FILES = (
+    ".github/workflows/api-change-impact.yml",
+    "integrations/github/pr_impact.py",
+    "integrations/github/public-repo/integrations/github/pr_impact.py",
+)
 SERVICE_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")

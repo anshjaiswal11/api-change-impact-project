@@ -141,7 +141,50 @@ BUSINESS_INTELLIGENCE = (
     """CREATE INDEX business_audit_recent ON business_audit (tenant_id, occurred_at DESC, event_id DESC)""",
 )
 
-MIGRATIONS = (BASE_SCHEMA, REPORT_HISTORY, FIELD_INTELLIGENCE, BUSINESS_INTELLIGENCE)
+LIFECYCLE_INTELLIGENCE = (
+    """CREATE TABLE lifecycle_records (
+        tenant_id TEXT NOT NULL, deprecation_id TEXT NOT NULL, service_id TEXT NOT NULL, environment TEXT NOT NULL,
+        component_key TEXT NOT NULL, status TEXT NOT NULL, sunset_on TEXT, plan_deadline TEXT,
+        record_json TEXT NOT NULL, PRIMARY KEY (tenant_id, deprecation_id),
+        UNIQUE (tenant_id, service_id, environment, component_key),
+        FOREIGN KEY (tenant_id, service_id) REFERENCES business_services(tenant_id, service_id)
+    )""",
+    """CREATE INDEX lifecycle_service ON lifecycle_records (tenant_id, service_id, status, deprecation_id)""",
+    """CREATE TABLE lifecycle_migrations (
+        tenant_id TEXT NOT NULL, migration_id TEXT NOT NULL, deprecation_id TEXT NOT NULL,
+        consumer_id TEXT NOT NULL, customer_id TEXT, status TEXT NOT NULL, target_on TEXT,
+        record_json TEXT NOT NULL, PRIMARY KEY (tenant_id, migration_id),
+        UNIQUE (tenant_id, deprecation_id, consumer_id),
+        FOREIGN KEY (tenant_id, deprecation_id) REFERENCES lifecycle_records(tenant_id, deprecation_id),
+        FOREIGN KEY (tenant_id, customer_id) REFERENCES business_accounts(tenant_id, customer_id)
+    )""",
+    """CREATE INDEX lifecycle_migration_customer ON lifecycle_migrations (tenant_id, customer_id, status, migration_id)""",
+    """CREATE TABLE lifecycle_history (
+        tenant_id TEXT NOT NULL REFERENCES business_tenants(tenant_id), object_id TEXT NOT NULL,
+        event_id TEXT NOT NULL, event_key TEXT NOT NULL, occurred_at TEXT NOT NULL, event_json TEXT NOT NULL,
+        PRIMARY KEY (tenant_id, event_id), UNIQUE (tenant_id, object_id, event_key)
+    )""",
+    """CREATE INDEX lifecycle_history_object ON lifecycle_history (tenant_id, object_id, occurred_at DESC, event_id DESC)""",
+    """CREATE TABLE lifecycle_readiness (
+        tenant_id TEXT NOT NULL, report_id TEXT NOT NULL, deprecation_id TEXT NOT NULL,
+        created_at TEXT NOT NULL, status TEXT NOT NULL, summary_json TEXT NOT NULL, report_json TEXT NOT NULL,
+        PRIMARY KEY (tenant_id, report_id),
+        FOREIGN KEY (tenant_id, deprecation_id) REFERENCES lifecycle_records(tenant_id, deprecation_id)
+    )""",
+    """CREATE INDEX lifecycle_readiness_recent ON lifecycle_readiness (tenant_id, deprecation_id, created_at DESC, report_id DESC)""",
+    """CREATE TABLE lifecycle_notification_settings (
+        tenant_id TEXT PRIMARY KEY REFERENCES business_tenants(tenant_id), settings_json TEXT NOT NULL
+    )""",
+    """CREATE TABLE lifecycle_notifications (
+        tenant_id TEXT NOT NULL, notification_id TEXT NOT NULL, deprecation_id TEXT NOT NULL, dedupe_key TEXT NOT NULL,
+        status TEXT NOT NULL, attempts INTEGER NOT NULL, created_at TEXT NOT NULL, record_json TEXT NOT NULL,
+        PRIMARY KEY (tenant_id, notification_id), UNIQUE (tenant_id, dedupe_key),
+        FOREIGN KEY (tenant_id, deprecation_id) REFERENCES lifecycle_records(tenant_id, deprecation_id)
+    )""",
+    """CREATE INDEX lifecycle_notification_status ON lifecycle_notifications (tenant_id, status, notification_id)""",
+)
+
+MIGRATIONS = (BASE_SCHEMA, REPORT_HISTORY, FIELD_INTELLIGENCE, BUSINESS_INTELLIGENCE, LIFECYCLE_INTELLIGENCE)
 
 
 def _index_evidence(connection, postgres: bool) -> None:

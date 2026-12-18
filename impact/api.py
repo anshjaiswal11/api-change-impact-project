@@ -24,6 +24,7 @@ from .business_api import add_business_routes
 from .contract_diff import ContractDiff, DiffUnavailable, InvalidSpec
 from .historical_reports import compare_reports, create_report
 from .intelligence import AnalysisLimit, coverage, evidence_window, inventory, inventory_page, paginate, relationships
+from .lifecycle_api import add_service_lifecycle_preview
 from .models import (
     ConsumerEvidencePage, ContentDigest, CredentialRegistration, Direction, EvidenceBatch, FindingPage,
     HistoricalImpactReport, ImpactReport, IngestionResult, IntelligenceQuery, InteractionBatch, InteractionObservation,
@@ -146,7 +147,7 @@ def create_app(
 
     app = FastAPI(
         title="API Change Impact",
-        version="0.6.0",
+        version="0.7.0",
         description="Join OpenAPI changes with service-scoped request, response, and dependency evidence.",
         lifespan=lifespan,
     )
@@ -384,5 +385,6 @@ def create_app(
         deleted, cutoff = store.expire_evidence(service_id, before)
         return {"deleted": deleted, "retained_since": cutoff}
 
-    add_business_routes(app, store, bearer, require_operator, environment_digests)
+    add_business_routes(app, store, bearer, require_operator, environment_digests, contract_diff)
+    add_service_lifecycle_preview(app, store, contract_diff, authorize_report)
     return app

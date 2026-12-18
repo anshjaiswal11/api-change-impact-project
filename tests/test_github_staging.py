@@ -119,3 +119,73 @@ def test_field_level_comment_reports_capture_freshness_and_recommended_action(re
     assert "40/100 (heuristic)" in message
     assert "Verify consumer compatibility" in message
     assert "hidden-real-account" not in message
+
+
+def test_public_lifecycle_preview_is_advisory_and_never_uses_tenant_credential(reporter):
+    class LifecycleBackend(Backend):
+        def request(self, method, path, payload):
+            if not path.endswith("/lifecycle-preview"):
+                return super().request(method, path, payload)
+            self.requests.append((method, path, payload))
+            return {"baseline_git_sha": BASE, "candidate_git_sha": MERGE, "findings": [{
+                "change": {
+                    "event": "deprecated", "component": {"api_version": "v1", "method": "GET", "path_template": "/orders"},
+                    "replacement": {"api_version": "v2", "method": "GET", "path_template": "/next"},
+                },
+                "migrations": {"migration_verified": 1, "migration_blocked": 2},
+                "confirmed": 2, "observed": 1, "unknown": 1, "no_recent_evidence": 0, "outstanding_migrations": 2,
+                "readiness": "at_risk", "action": "Verify consumer migrations.", "deprecation_id": REPORT_ID,
+                "revenue": {"hidden": "do-not-publish"},
+            }]}
+
+    def forbidden(*args):
+        pytest.fail("Public reporting must not request private financial data.")
+
+    pr, backend = Pull(), LifecycleBackend()
+    assert reporter(
+        pr, backend, source(), "orders", "openapi.json", 14, staging_v2=True,
+        lifecycle_environment="production", lifecycle_tenant="tenant", lifecycle_reader=SimpleNamespace(request=forbidden),
+        share_revenue=True,
+    ) == 0
+    assert backend.requests[-1][1].endswith("/lifecycle-preview")
+    assert backend.requests[-1][2]["candidate_git_sha"] == MERGE
+    body = pr.comments[0][1]
+    assert "Deprecation and migration preview" in body and "at_risk" in body
+    assert "Confirmed consumers 2" in body and "do-not-publish" not in body
+    assert "GET /next" in body and "Verified 1" in body and "Blocked 2" in body
+
+
+def test_private_same_repository_preview_shares_only_opted_in_currency_totals(reporter):
+    class PrivatePull(Pull):
+        repo_path = "/repos/customer/app"
+        api = SimpleNamespace(request=lambda *args: {"visibility": "private"})
+
+        def get(self):
+            return {"state": "open", "base": {"sha": BASE, "repo": {"id": 1}},
+                    "head": {"sha": HEAD, "repo": {"id": 1}}}
+
+    class LifecycleBackend(Backend):
+        def request(self, method, path, payload):
+            if path.endswith("/lifecycle-preview"):
+                return {"baseline_git_sha": BASE, "candidate_git_sha": MERGE, "findings": [{
+                    "change": {"event": "removed", "component": {"api_version": "v1", "kind": "endpoint"}},
+                    "confirmed": 1, "observed": 0, "unknown": 0, "no_recent_evidence": 0,
+                    "outstanding_migrations": 1, "readiness": "blocked", "action": "Resolve outstanding blockers.",
+                    "deprecation_id": REPORT_ID,
+                }]}
+            return super().request(method, path, payload)
+
+    reader = SimpleNamespace(request=lambda method, endpoint: {
+        "deprecation": {"tenant_id": "tenant", "service_id": "orders", "environment": "production", "deprecation_id": REPORT_ID},
+        "affected_customers": 1, "customers_outstanding": 1,
+        "revenue": {"currencies": [{"currency": "USD", "confirmed": {"mrr": "2000"},
+                                   "potential": {"mrr": "0"}, "unknown": {"mrr": "0"}}]},
+        "consumers": [{"consumer_id": "restricted-account-id"}],
+    })
+    pr = PrivatePull()
+    assert reporter(pr, LifecycleBackend(), source(), "orders", "openapi.json", 14, staging_v2=True,
+                    lifecycle_environment="production", lifecycle_tenant="tenant", lifecycle_reader=reader,
+                    share_revenue=True) == 0
+    body = pr.comments[0][1]
+    assert "Saved assessment covers 1 accounts" in body and "<code>2000</code>" in body
+    assert "restricted-account-id" not in body

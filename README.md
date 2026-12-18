@@ -1,10 +1,14 @@
 # API Change Impact
 
-A backend for release reviewers who need to know which customer integrations a REST API change could affect. It compares bundled OpenAPI specifications with oasdiff and joins findings to privacy-conscious evidence in PostgreSQL or SQLite. Phase 2 adds request-field tracking and array-aware response evidence. Phase 3 adds private, tenant-scoped customer and revenue exposure assessments.
+A backend for release reviewers who need to know which customer integrations a REST API change could affect. It compares bundled OpenAPI specifications with oasdiff and joins findings to privacy-conscious evidence in PostgreSQL or SQLite. It provides field-level evidence, tenant-scoped business impact, and deprecation, migration, and sunset readiness tracking.
 
-[Project overview and roadmap status](project.md) · [Phase 1 architecture and rollout](docs/phase-1.md) · [Phase 2 collector, API, and migration guide](docs/phase-2.md) · [Phase 3 business impact guide](docs/phase-3.md)
+[Project overview and roadmap status](project.md) · [Phase 1 architecture and rollout](docs/phase-1.md) · [Phase 2 collector, API, and migration guide](docs/phase-2.md) · [Phase 3 business impact guide](docs/phase-3.md) · [Phase 4 lifecycle and migration guide](docs/phase-4.md)
 
 The hosted backend source is at the repository root. The separate [live Orders demo](demos/live-orders/README.md) can be deployed from its own directory. [Express and public GitHub pilot integrations](integrations/README.md) are included as reference code.
+
+## Use Phase 4 lifecycle management
+
+Apply migration 5 and use the existing tenant roles under `/v3/tenants/{tenant_id}` to record deprecations, assign migrations, verify replacement traffic, and save sunset readiness assessments. For advisory GitHub lifecycle previews, install the Phase 4 kit or copy its additional reporter at `integrations/github/public-repo/integrations/github/pr_impact.py` and set `API_IMPACT_LIFECYCLE=true`. Set `API_IMPACT_REPORT_ENVIRONMENT=legacy` for v1 collectors. Email and webhook delivery require configured adapters. [Lifecycle APIs, policy rules, and examples](docs/phase-4.md)
 
 ## Use Phase 2 field intelligence
 
