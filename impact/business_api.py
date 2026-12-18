@@ -24,6 +24,7 @@ from .lifecycle_api import add_lifecycle_routes
 from .models import Environment, IsoTimestamp, OpaqueId
 from .store import EvidenceStore
 from .runtime_api import add_runtime_routes
+from .workspaces import limit_workspace_write
 
 
 _BUSINESS_TOKEN = re.compile(rb"biz_[A-Za-z0-9_-]{43}")
@@ -39,11 +40,12 @@ def add_business_routes(
     router = APIRouter(prefix="/v3/tenants/{tenant_id}", tags=["Business intelligence"])
     Credentials = Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]
 
-    def role(tenant_id: OpaqueId, credentials: Credentials):
+    def role(tenant_id: OpaqueId, credentials: Credentials, request: Request):
         supplied = credentials.credentials.encode() if credentials else b""
         if _BUSINESS_TOKEN.fullmatch(supplied):
             authorized = store.role_for(tenant_id, hashlib.sha256(supplied).hexdigest())
             if authorized:
+                limit_workspace_write(evidence, request, tenant_id)
                 return authorized
         raise HTTPException(status_code=401, detail="A valid tenant bearer token is required.",
                             headers={"WWW-Authenticate": "Bearer"})

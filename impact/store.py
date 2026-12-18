@@ -37,10 +37,22 @@ class EvidenceStore:
     def __init__(self, path: Path, database_url: str | None = None):
         self.path = path
         self.database_url = database_url
+        self._bound = None
+
+    @contextmanager
+    def provisioning_transaction(self):
+        # Give the existing writers a short-lived store sharing a single transaction.
+        with self._connection() as connection:
+            self._lock_service_write(connection, "console:provision")
+            scoped = EvidenceStore(self.path, self.database_url)
+            scoped._bound = connection
+            yield scoped
 
     @contextmanager
     def _connection(self):
-        if self.database_url:
+        if self._bound is not None:
+            yield self._bound
+        elif self.database_url:
             import psycopg
 
             with psycopg.connect(self.database_url, connect_timeout=8) as connection:
@@ -90,7 +102,7 @@ class EvidenceStore:
             connection.execute("SET LOCAL lock_timeout = '8s'")
             connection.execute("SET LOCAL statement_timeout = '15s'")
             self._execute(connection, "SELECT pg_advisory_xact_lock(311944281, hashtext(?))", (service_id,))
-        else:
+        elif self._bound is None:
             connection.execute("BEGIN IMMEDIATE")
 
     def _begin_read_snapshot(self, connection) -> None:

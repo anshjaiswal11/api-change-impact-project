@@ -1,7 +1,8 @@
-import {tenant, service, runtime, scope, simulate, spec} from './sandbox.js';
+import {tenant, service, serviceId, runtime, scope, simulate, spec, configure} from './sandbox.js';
 
 const $ = id => document.getElementById(id);
 const paths = {
+  Workspace:'M12 3v4 M12 17v4 M3 12h4 M17 12h4 M6 6l2 2 M16 16l2 2 M6 18l2-2 M16 8l2-2 M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0',
   Overview:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
   Customers:'M16 20v-2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v2 M13 7a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0 M16 4a3 3 0 0 1 0 6 M18 14q4 0 4 6',
   Incidents:'M11 4q1-2 2 0l9 16H2z M12 10v4 M12 17v.3',
@@ -16,11 +17,10 @@ const paths = {
 };
 const icon = name => `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${paths[name]}"/></svg>`;
 document.querySelectorAll('.brand').forEach(el=>el.append($('logo').content.cloneNode(true)));
-document.querySelector('.up').innerHTML=icon('Upload');
 $('run').insertAdjacentHTML('afterbegin', icon('Play'));
 $('refresh').innerHTML=icon('Refresh');
 const nav = document.querySelector('nav');
-const pages = ['Overview','Customers','Incidents','Alerts','Contracts','History'];
+const pages = ['Overview','Customers','Incidents','Alerts','Contracts','History','Workspace'];
 nav.innerHTML=pages.map(name=>`<button data-page="${name}">${icon(name)}${name}</button>`).join('');
 const esc = value => String(value ?? '—').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const pct = value => value == null ? '—' : (value*100).toFixed(1)+'%';
@@ -62,7 +62,10 @@ async function work(fn) {
   loading=true;
   notify();
   $('busy').hidden=false;
-  if ($('shell').hidden) $('pick').textContent='Connecting...';
+  if ($('shell').hidden) {
+    $('progress').hidden=false;
+    $('progress').textContent='Opening your workspace…';
+  }
   $('formError').textContent=$('loginError').textContent='';
   document.querySelectorAll('button,select').forEach(b=>b.disabled=true);
   try { await fn(); }
@@ -73,24 +76,41 @@ async function work(fn) {
   } finally {
     loading=false;
     $('busy').hidden=true;
-    $('pick').innerHTML='Choose workspace file <span>&rarr;</span>';
+    $('progress').hidden=true;
     document.querySelectorAll('button,select').forEach(b=>b.disabled=false);
   }
 }
-async function connect(data) {
-  if (!data || data.origin!==location.origin || data.workspace!=='orders-sandbox' ||
-      !/^biz_[A-Za-z0-9_-]{43}$/.test(data.admin) ||
-      ![data.ingest,data.report].every(k=>/^[A-Za-z0-9_-]{43}$/.test(k))) {
-    throw new Error('Select the Orders sandbox workspace for this site.');
+async function connect(data,creating=false) {
+  if (!data || data.origin!==location.origin || typeof data.workspace!=='string' ||
+      typeof data.admin!=='string' || !/^biz_[A-Za-z0-9_-]{43}$/.test(data.admin) ||
+      ![data.ingest,data.report].every(k=>typeof k==='string' && /^[A-Za-z0-9_-]{43}$/.test(k))) {
+    throw new Error('Choose a private workspace file created on this site.');
   }
-  keys=data;
+  const legacy=configure(data);
+  keys={origin:location.origin,workspace:data.workspace,admin:data.admin,report:data.report,ingest:data.ingest,
+    ...(!legacy?{tenant_id:data.tenant_id,service_id:data.service_id,demo:data.demo}:{})};
+  let message='';
   try {
     const customers=await call(tenant+'/customers');
     names=Object.fromEntries(customers.customers.map(row=>[row.customer_id,row.organization_name]));
-    await load();
+    if (creating && keys.demo) {
+      $('progress').textContent='Loading example traffic and checking customer impact…';
+      try {
+        await simulate(call,'errors');
+        message='Your workspace is ready. Open Customers to see who experienced the slowdown, or try Contracts to test a change.';
+      } catch {message='Workspace created. The sample run could not finish. Use Run test to retry.';}
+    }
+    $('workspaceName').textContent=legacy?'Orders API':keys.workspace;
+    $('workspaceMode').textContent=keys.demo===false?'Sandbox · Test API':'Sandbox · Synthetic data';
+    $('run').innerHTML=keys.demo===false?'Connect API':icon('Play')+'Run test';
+    $('logout').textContent=legacy?'Disconnect':'Sign out';
+    await load(creating && keys.demo===false?'Workspace':'Overview');
   } catch(e) {keys=null; throw e;}
+  $('auth').reset();
   $('shell').hidden=false;
   $('welcome').hidden=true;
+  notify(message);
+  window.scrollTo(0,0);
 }
 const openFile=file=>work(async()=>{
   if (!file || file.size>4096) throw new Error('Select your private .impact.json file.');
@@ -98,7 +118,78 @@ const openFile=file=>work(async()=>{
   try { data=JSON.parse(await file.text()); } catch {throw new Error('Invalid workspace file.');}
   await connect(data);
 });
-$('pick').innerHTML='Choose workspace file <span>&rarr;</span>';
+let signingIn=false;
+function toggleLogin(login) {
+  signingIn=login;
+  $('welcomeTitle').textContent=login?'Welcome back':'Create your workspace';
+  $('intro').textContent=login?'Sign in to continue where you left off.':'See which customers an API change could affect. Start with sample data or connect a test API.';
+  $('password').autocomplete=login?'current-password':'new-password';
+  $('demoChoice').hidden=login;
+  $('enter').textContent=login?'Sign in →':'Create workspace →';
+  $('question').textContent=login?'New to Impact?':'Already have a workspace?';
+  $('swap').textContent=login?'Create workspace':'Sign in';
+  $('loginError').textContent='';
+  $('handle').focus();
+}
+$('swap').onclick=()=>toggleLogin(!signingIn);
+$('reveal').onclick=()=>{
+  const show=$('password').type==='password';
+  $('password').type=show?'text':'password';
+  $('reveal').textContent=show?'Hide':'Show';
+};
+$('demo').onchange=()=>{
+  $('demoHint').textContent=$('demo').checked?'Explore an example API with traffic and three customers.':
+    'Start empty. We’ll show you how to connect your test API.';
+};
+$('auth').onsubmit=e=>{
+  e.preventDefault();
+  work(async()=>{
+    const handle=$('handle').value.trim().toLowerCase();
+    const password=$('password').value;
+    if (!password.trim()) throw new Error('Choose a password with at least 12 characters.');
+    const creating=!signingIn;
+    $('progress').textContent=creating?'Creating your private workspace…':'Signing in…';
+    const res=await fetch('/v3/console/'+(creating?'workspaces':'login'),{
+      method:'POST',headers:{'Content-Type':'application/json','X-Impact-Console':'1'},
+      redirect:'error',cache:'no-store',signal:AbortSignal.timeout(50000),
+      body:JSON.stringify({handle,password,...(creating?{demo:$('demo').checked}:{})})
+    });
+    const data=await res.json().catch(()=>({}));
+    if (!res.ok) throw new Error(typeof data.detail==='string'?data.detail:'Check your workspace name and password, then retry.');
+    $('password').value='';
+    if (creating) toggleLogin(true);
+    $('progress').textContent=creating?'Preparing your dashboard…':'Opening workspace…';
+    await connect({...data,origin:location.origin},creating);
+  });
+};
+function downloadWorkspace(){
+  if (!keys) return;
+  const url=URL.createObjectURL(new Blob([JSON.stringify(keys,null,2)],{type:'application/json'}));
+  const link=document.createElement('a');
+  link.href=url;
+  link.download=keys.workspace+'.impact.json';
+  link.click();
+  setTimeout(()=>URL.revokeObjectURL(url),5000);
+  notify('Keep this backup private. Anyone with the file can access your workspace.');
+}
+$('download').onclick=downloadWorkspace;
+async function initAccess(){
+  try {
+    const response=await fetch('/v3/console/config',{cache:'no-store'});
+    if(!response.ok) throw new Error();
+    if((await response.json()).self_service){
+      $('auth').hidden=false;
+      return;
+    }
+  } catch {
+    $('loginError').textContent='Could not check sign-up availability. Refresh to try again.';
+  }
+  $('welcomeTitle').textContent='Open your workspace';
+  $('intro').textContent='Choose a private workspace file for this site.';
+  $('privacy').textContent='Your keys stay in this tab’s memory until you disconnect or refresh.';
+}
+initAccess();
+$('pick').innerHTML=icon('Upload')+'Open a workspace file';
 $('pick').disabled=$('credentials').disabled=false;
 $('pick').onclick=()=>$('credentials').click();
 $('credentials').onchange=e=>{openFile(e.target.files[0]);e.target.value='';};
@@ -157,8 +248,9 @@ function overview() {
     <div class="row"><span>Budget used · ${budget.objectives.window}</span><b>${pct(budget.consumed_fraction)}</b></div></div>`;
   const rows=d.endpoint.items.map(({subject,observed:m,health})=>[
     tag(subject.split(' ')[0],'green')+`<code>${esc(subject.slice(subject.indexOf(' ')+1))}</code>`,num(m.requests),pct(m.error_rate),ms(m.p95_ms),ms(m.p99_ms),status(health.status)]);
-  return heading('Runtime overview','Orders API · Compare the selected window with the preceding period.')+
-    (!o.requests?`<div class="row card pad"><p>No recent traffic. Add a synthetic baseline and a test release.</p>${action('Run a scenario','test')}</div>`:'')+
+  return heading('Runtime overview',(keys.demo===false?'Test API':'Orders API')+' · Compare the selected window with the preceding period.')+
+    (!o.requests?(keys.demo===false?`<div class="row card pad"><p>Waiting for your first test request.</p>${action('Connect API','test')}</div>`:
+      `<div class="row card pad"><p>No recent traffic. Add a synthetic baseline and a test release.</p>${action('Run a scenario','test')}</div>`):'')+
     `<div class="stats">${stats}</div><div class="charts">${card('Request trend','<div class="pad" id="plot">'+chart()+'</div>',
     '<select id="metric" aria-label="Chart metric"><option value="p95_ms">P95 latency</option><option value="requests">Requests</option><option value="rate_5xx">5xx rate</option></select>')}${card('Health score','<div class="health">'+gauge+'</div>',status(h.status))}</div>`+
     card('Endpoints',table(['Operation','Requests','Error rate','P95','P99','Health'],rows,'Run a test to populate endpoint metrics.'),action('View customers','customers'))+
@@ -226,12 +318,43 @@ async function historyPage(){
     card('Saved analyses',table(['Analyzed','Baseline','Candidate','Findings','Consumers',''],saved))+
     '<div id="detail"></div>'+card('Deprecations',table(['Version','Route','Component','State','Sunset'],lifecycle));
 }
+function workspace(){
+  const backup=card('Workspace access',`<div class="pad">
+    <p>${keys.tenant_id?'Sign in with your workspace name and password whenever you return. A file is optional.':'Use the original launcher or your private file to return to this workspace.'}</p>
+    ${action('Download workspace file','backup')}
+    <p class="small">This backup grants access to ${esc(keys.workspace)}. Keep it private and out of Git. It contains access keys, not a copy of your data.</p>
+    <p class="small">Tenant <code>${esc(keys.tenant_id||'sandbox')}</code> · Service <code>${esc(serviceId)}</code> · Environment <code>sandbox</code></p>
+    </div>`);
+  const endpoint=location.origin+'/v1/services/'+serviceId+'/telemetry';
+  const code=`import os
+from impact.collector import FastAPICollector
+
+collector = FastAPICollector(
+    impact_url="${location.origin}", service_id="${serviceId}",
+    ingest_token=os.environ["API_IMPACT_INGEST_TOKEN"],
+    environment="sandbox", rules={},
+    runtime_routes=[("GET", "/orders/{id}")],
+)`;
+  const connectCard=card('Connect a test API',`<div class="pad">
+    <p>This workspace starts empty. Use test data only. Keep production traffic and personal details out of the sandbox.</p>
+    <ol><li>Save your ingestion key as <code>API_IMPACT_INGEST_TOKEN</code> in your server’s environment. Only the ingestion key belongs on the test server.<br>${action('Copy ingestion key','copy')}</li>
+    <li>POST request metadata to <code>${esc(endpoint)}</code> with a Bearer token. Use <code>sandbox</code> for the environment.
+    <details><summary>FastAPI collector settings</summary><pre>${esc(code)}</pre>
+    <p>Replace the sample operation with your route template. Add the middleware and start the collector in your application lifespan.</p>
+    <a href="https://github.com/anshjaiswal11/api-change-impact-project/blob/self-service-workspaces/docs/phase-5.md#fastapi" target="_blank" rel="noopener">Collector setup guide ↗</a></details></li>
+    <li>Call your test route and check <b>Overview</b>. To check the connection now, send one synthetic request observation from this browser.</li></ol>
+    <div class="row">${action('Send one test event','ping')}<a href="/docs" target="_blank" rel="noopener">API reference ↗</a></div>
+    <p class="small">Each click adds one test event. The health score requires at least 20 samples by default.</p></div>`);
+  return heading(esc(keys.workspace),'Workspace settings')+
+    `<section id="setup">${keys.demo===false?connectCard:card('Explore the demo',`<div class="pad"><p>Use Run test for more traffic. Try Contracts to see how a field removal affects the three example accounts.</p>
+    <p>To connect a test API without sample data, sign out and create another workspace with sample data unchecked.</p></div>`)}</section>`+backup;
+}
 let draftReports=new Map();
 async function load(page=current) {
   if (['Overview','Customers','Incidents'].includes(page)) {
     dashboard=await rt('/dashboard',undefined,undefined,'&window='+$('window').value);
   }
-  const render={Overview:overview,Customers:customers,Incidents:incidents,Alerts:alerts,Contracts:contracts,History:historyPage};
+  const render={Overview:overview,Customers:customers,Incidents:incidents,Alerts:alerts,Contracts:contracts,History:historyPage,Workspace:workspace};
   const content=await render[page]();
   current=page;
   view.innerHTML=content;
@@ -260,6 +383,7 @@ $('form').onsubmit=e=>{
   });
 };
 function test(){
+  if (keys.demo===false) return work(()=>load('Workspace'));
   promptForm('Run a traffic test',`<label>Scenario<select name="mode"><option value="errors">503 errors & latency spike</option><option value="slow">Latency spike only</option><option value="healthy">Healthy traffic</option></select></label>
     <p>Add 480 synthetic requests across two five-minute windows, then evaluate the Orders API. Repeated runs accumulate in the same sandbox.</p>`,
     'Send test traffic',async data=>{
@@ -273,7 +397,24 @@ function showDetail(content) {
   $('detail').scrollIntoView({block:'nearest'});
 }
 async function command(cmd,id){
-  if(cmd==='test') return test();
+  if(cmd==='backup') return downloadWorkspace();
+  if(cmd==='copy'){
+    await navigator.clipboard.writeText(keys.ingest);
+    notify('Ingestion key copied. Store it in your test server’s private environment.');
+    return;
+  }
+  if(cmd==='ping'){
+    await call('/v1/services/'+serviceId+'/telemetry','ingest',{events:[{
+      event_id:crypto.randomUUID(),environment:'sandbox',method:'GET',path_template:'/example',
+      status_code:200,duration_ms:80,observed_at:new Date().toISOString()
+    }]});
+    $('window').value='5m';
+    await load('Overview');
+    notify('Your test event was received. Look for GET /example in Endpoints.');
+    window.scrollTo(0,0);
+    return;
+  }
+  if(cmd==='test') return keys.demo===false?load('Workspace'):test();
   if(cmd==='customers') { await load('Customers');window.scrollTo(0,0);return; }
   if(cmd==='customer') {
     const c=dashboard.customer.items.find(i=>i.subject===id), o=c.observed;
@@ -319,7 +460,7 @@ async function command(cmd,id){
     const parse=id=>{try{return JSON.parse($(id).value);}catch{throw new Error('Check the '+id+' JSON syntax.');}};
     const r=await call(service+'/impact-reports','report',{baseline:parse('baseline'),candidate:parse('candidate'),field_level:true,environment:'sandbox'});
     report=[r];
-    const b=await call(tenant+'/business-impact/reports','admin',{service_id:'orders',technical_report_id:r.report_id});
+    const b=await call(tenant+'/business-impact/reports','admin',{service_id:serviceId,technical_report_id:r.report_id});
     report.push(b);
     await load();
     view.querySelectorAll('article')[1].scrollIntoView();

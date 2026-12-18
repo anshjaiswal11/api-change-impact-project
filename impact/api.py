@@ -34,6 +34,7 @@ from .models import (
 from .reports import build_report
 from .runtime_notify import RuntimeAdapter
 from .runtime_store import RuntimeRateLimit, RuntimeStore
+from .workspaces import add_workspace_routes, limit_workspace_write
 from .store import CredentialConflict, EventIdConflict, EvidenceExpired, EvidenceStore, ReportNotFound
 
 
@@ -47,7 +48,7 @@ class RequestBodyLimit:
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] == "http" and scope["path"].startswith("/v3/tenants/"):
+        if scope["type"] == "http" and scope["path"].startswith(("/v3/tenants/", "/v3/console/")):
             send_response = send
 
             async def no_store(message):
@@ -65,8 +66,11 @@ class RequestBodyLimit:
         if declared is not None and (not declared.isdigit() or len(declared) > 20):
             await JSONResponse({"detail": "Invalid Content-Length."}, status_code=400)(scope, receive, send)
             return
-        too_large = JSONResponse({"detail": "Request body exceeds 4 MiB."}, status_code=413)
-        if declared is not None and int(declared) > _MAX_BODY_BYTES:
+        auth = scope["path"].startswith("/v3/console/")
+        maximum = 2048 if auth else _MAX_BODY_BYTES
+        detail = "Workspace request exceeds 2 KiB." if auth else "Request body exceeds 4 MiB."
+        too_large = JSONResponse({"detail": detail}, status_code=413)
+        if declared is not None and int(declared) > maximum:
             await too_large(scope, receive, send)
             return
         body = bytearray()
@@ -75,7 +79,7 @@ class RequestBodyLimit:
             if message["type"] == "http.disconnect":
                 return
             chunk = message.get("body", b"")
-            if len(body) + len(chunk) > _MAX_BODY_BYTES:
+            if len(body) + len(chunk) > maximum:
                 await too_large(scope, receive, send)
                 return
             body.extend(chunk)
@@ -177,7 +181,7 @@ def create_app(
             service_id, purpose, supplied_digest.hexdigest(),
         )
 
-    def authorize_report(service_id: OpaqueId, credentials: Credentials) -> None:
+    def authorize_report(service_id: OpaqueId, credentials: Credentials, request: Request) -> None:
         if credentials is None:
             raise unauthorized()
         supplied = credentials.credentials.encode()
@@ -185,8 +189,9 @@ def create_app(
             return
         if not matches_service_token(service_id, "report", supplied, report_tokens.get(service_id)):
             raise unauthorized()
+        limit_workspace_write(store, request, service_id)
 
-    def authorize_ingestion(service_id: OpaqueId, credentials: Credentials) -> bool:
+    def authorize_ingestion(service_id: OpaqueId, credentials: Credentials, request: Request) -> bool:
         if credentials is None:
             raise unauthorized()
         supplied = credentials.credentials.encode()
@@ -194,6 +199,7 @@ def create_app(
             return True
         if not matches_service_token(service_id, "ingest", supplied, collector_tokens.get(service_id)):
             raise unauthorized()
+        limit_workspace_write(store, request, service_id)
         return False
 
     @app.exception_handler(RequestValidationError)
@@ -415,6 +421,7 @@ def create_app(
         deleted, cutoff = store.expire_evidence(service_id, before)
         return {"deleted": deleted, "retained_since": cutoff}
 
+    add_workspace_routes(app, store, operator_digest)
     add_business_routes(app, store, bearer, require_operator, environment_digests, contract_diff, runtime_adapters)
     add_service_lifecycle_preview(app, store, contract_diff, authorize_report)
     return app

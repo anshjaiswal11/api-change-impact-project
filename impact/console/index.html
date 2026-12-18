@@ -14,12 +14,21 @@
 <div class="welcome-main">
 <div class="access">
 <div class="kicker"><span class="dot"></span> API CHANGE INTELLIGENCE</div>
-<h1>Open your workspace</h1>
-<p>Explore API traffic, test contract changes and see which customers are affected.</p>
-<label id="drop"><span class="up"></span><strong>Drop your workspace file here</strong><span>or select a private .impact.json file</span><input type="file" id="credentials" accept=".json" disabled></label>
-<button id="pick" class="primary" disabled>Loading console...</button>
-<p class="small">Credentials stay in this tab’s memory and are sent only to this API. Refresh to disconnect.</p>
-<div id="loginError" role="alert"></div>
+<h1 id="welcomeTitle">Create your workspace</h1>
+<p id="intro">See which customers an API change could affect. Start with sample data or connect a test API.</p>
+<form id="auth" method="post" hidden>
+<label for="handle">Workspace name</label>
+<input id="handle" name="username" required autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="e.g. atlas-team" minlength="3" maxlength="40" pattern="[A-Za-z0-9][A-Za-z0-9_\-]{2,39}" title="Use 3–40 letters, numbers, hyphens or underscores. Start with a letter or number.">
+<label for="password">Password</label>
+<div class="password"><input id="password" name="password" required type="password" autocomplete="new-password" placeholder="At least 12 characters" minlength="12" maxlength="128"><button type="button" id="reveal">Show</button></div>
+<label id="demoChoice"><input id="demo" type="checkbox" checked><span>Start with sample data<small id="demoHint">Explore an example API with traffic and three customers.</small></span></label>
+<button id="enter" class="primary" type="submit">Create workspace →</button>
+<div class="switch"><span id="question">Already have a workspace?</span> <button id="swap" type="button">Sign in</button></div>
+</form>
+<div id="drop"><input type="file" id="credentials" accept=".json" disabled>
+<button id="pick" type="button" disabled>Loading console…</button></div>
+<p class="small" id="privacy">Use a password manager. You can also save a private workspace file after signing in.</p>
+<div id="loginError" role="alert"></div><div id="progress" role="status" hidden></div>
 </div>
 <div class="art" aria-hidden="true"><div class="art-top"><span class="dot"></span> Orders API <span>·</span> Sandbox preview</div>
 <svg viewBox="0 0 490 250" fill="none">
@@ -31,9 +40,9 @@
 </svg><div class="art-row"><b>GET</b><code>/orders/{id}</code><span>Latency spike</span></div></div>
 </div></section>
 <div id="shell" hidden>
-<aside><div class="brand"></div><div class="service"><b>Orders API</b><span>Sandbox · Synthetic data</span></div>
+<aside><div class="brand"></div><div class="service"><b id="workspaceName">Orders API</b><span id="workspaceMode">Sandbox · Synthetic data</span></div>
 <nav aria-label="Main"></nav>
-<footer><a href="/docs" target="_blank" rel="noopener">API reference ↗</a><button id="logout">Disconnect</button></footer></aside>
+<footer><button id="download">Download workspace</button><a href="/docs" target="_blank" rel="noopener">API reference ↗</a><button id="logout">Disconnect</button></footer></aside>
 <main>
 <header><div class="crumb"><span class="dot"></span><span id="stamp">Connecting…</span></div><div class="controls">
 <select id="window" aria-label="Monitoring window"><option value="1m">Last minute</option><option value="5m" selected>Last 5 minutes</option><option value="15m">Last 15 minutes</option><option value="1h">Last hour</option><option value="24h">Last 24 hours</option><option value="7d">Last 7 days</option></select>
