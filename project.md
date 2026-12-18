@@ -4,7 +4,7 @@
 
 ## Self-service pilot
 
-The [dashboard](https://api-impact-console.vercel.app/) compares a deployed OpenAPI contract with a GitHub default branch or open PR head. A user can create a workspace, save a first report and inspect changes before collecting traffic. The downloadable collector kit adds authenticated field exposure to subsequent snapshots. The browser can publish a reviewed aggregate PR comment. Scheduled GitHub checks use the separate workflow integration. Controlled test requests validate operation and do not count as customer adoption. [Setup and limits](docs/console.md)
+The [dashboard](https://api-impact-console.vercel.app/) compares a deployed OpenAPI contract with a GitHub default branch or open PR head. A user can create a workspace, save a first report and inspect changes before collecting traffic. The downloadable collector kit adds authenticated field exposure to subsequent snapshots. A GitHub App can now publish and update aggregate comments automatically from signed pull request events. The browser also supports a one-off manual comparison. The previous GitHub Actions integration remains available independently. Controlled test requests validate operation and do not count as customer adoption. [Setup and limits](docs/console.md)
 
 ## Phase 1 backend upgrade
 
