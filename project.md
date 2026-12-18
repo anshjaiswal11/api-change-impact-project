@@ -2,6 +2,10 @@
 
 **Product roadmap status on 16 December 2026 is early Pilot, the second stage in the strategy PDF.** The existing backend and GitHub workflow are live. At the last pilot verification, Devfolio had one authenticated account observation on the selected customer route and CodeRev had yet to receive its first one. Pilot adoption and willingness-to-pay targets remain open.
 
+## Self-service pilot
+
+The [dashboard](https://api-impact-console.vercel.app/) compares a deployed OpenAPI contract with a GitHub default branch or open PR head. A user can create a workspace, save a first report and inspect changes before collecting traffic. The downloadable collector kit adds authenticated field exposure to subsequent snapshots. The browser can publish a reviewed aggregate PR comment. Scheduled GitHub checks use the separate workflow integration. Controlled test requests validate operation and do not count as customer adoption. [Setup and limits](docs/console.md)
+
 ## Phase 1 backend upgrade
 
 The repository now includes a versioned contract analysis engine and report history. Phase 1 is an engineering milestone within the existing Pilot stage of the PDF.

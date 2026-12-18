@@ -64,6 +64,21 @@ def _enum_values(values: list) -> list:
     return sorted(values, key=lambda value: json.dumps(value, sort_keys=True))
 
 
+def _only_unchanged_xml(delta: dict) -> bool:
+    """oasdiff 1.45.0 can emit identical XML metadata under nested array items."""
+    for key, value in delta.items():
+        if key == "XML" and isinstance(value, dict) and value.keys() == {"from", "to"}:
+            if value["from"] == value["to"]:
+                continue
+        if key == "items" and _only_unchanged_xml(value):
+            continue
+        if key == "properties" and value.keys() == {"modified"}:
+            if all(_only_unchanged_xml(child) for child in value["modified"].values()):
+                continue
+        return False
+    return True
+
+
 def _schema_changes(schema: dict, location: Location) -> Iterator[NormalizedChange]:
     request = location.schema == "request"
     if schema.get("schemaAdded"):
@@ -126,7 +141,7 @@ def _schema_changes(schema: dict, location: Location) -> Iterator[NormalizedChan
                     "branches_modified": len(branches.get("modified", ())),
                 },
             )
-    if items := schema.get("items"):
+    if (items := schema.get("items")) and not _only_unchanged_xml(items):
         yield location.change("array_items_changed", "potentially_breaking", "Array item schema changed.")
         yield from _schema_changes(items, replace(location.child("*"), array_depth=location.array_depth + 1))
     for name, child in properties.get("modified", {}).items():

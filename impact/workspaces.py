@@ -71,6 +71,10 @@ def limit_workspace_write(store: EvidenceStore, request: Request, identifier: st
         row = store._execute(conn, f"SELECT tenant_id FROM console_workspaces WHERE {column} = ?",
                              (identifier,)).fetchone()
     if row:
+        if request.url.path.endswith(("/evidence", "/telemetry")):
+            # Keep pilot traffic bounded without starving analysis and admin writes.
+            _consume(store, [("capture:" + row[0], 86400, 2400), ("capture_burst:" + row[0], 60, 120)])
+            return
         _consume(store, [("writes:" + row[0], 86400, 120), ("burst:" + row[0], 60, 30)])
 
 

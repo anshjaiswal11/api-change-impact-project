@@ -92,6 +92,22 @@ main>header{background:white;padding:15px 3.5%;border-bottom:1px solid var(--lin
 .card>header,.pad{padding:20px 22px;gap:12px}
 .card>header+.pad{padding-top:0}
 .tag{display:inline-flex;border-radius:6px;align-items:center;background:#f0efff;color:#594cc7;font-size:12px;padding:4px 9px;font-weight:600;white-space:nowrap}
+.stack{display:grid;gap:14px;grid-template-columns:minmax(0,1fr)}
+.connect,.connect label,.connect input,.connect select,.connect .card{min-width:0;max-width:100%;overflow-wrap:anywhere}
+.connect .row,.row.connect,.actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.connect .actions{gap:8px}
+.connect .row>p,.row.connect>div,.row.connect>p{flex:1 1 260px}
+.connect .stack button{justify-self:start}
+.connect details{overflow:visible}
+.connect summary+*,.connect details input,.connect details label,.connect details button,.connect p+button{margin-top:10px}
+#view .connect label.test-label{display:flex;align-items:center;font-weight:400}
+.connect .test-label input{width:auto;margin:0}
+.connect input[type=file]{font-size:13px}
+.connect a{display:inline-block;padding:7px 0}
+.connect select{overflow:hidden;text-overflow:ellipsis}
+.connect code{overflow-wrap:anywhere}
+aside{overflow-y:auto}
+#view>div>p{overflow-wrap:anywhere}
 .green{background:#e5f8f2;color:#08775d}
 .red{background:#ffeded;color:#b82b40}
 .amber{background:#fff3db;color:#955b0c}

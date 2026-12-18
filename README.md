@@ -6,9 +6,14 @@ A backend for release reviewers who need to know which customer integrations a R
 
 The hosted backend source is at the repository root. The separate [live Orders demo](demos/live-orders/README.md) can be deployed from its own directory. [Express and public GitHub pilot integrations](integrations/README.md) are included as reference code.
 
-## Try the manual test console
+## Get your first impact report
 
-Open the [hosted console](https://api-impact-console.vercel.app/) and create a private test workspace with a name and password. Keep **Start with sample data** checked for an Orders API demo, or clear it to start empty and connect a test API. Return using **Sign in**. A downloadable access file is optional. The [manual testing guide](docs/console.md) covers backup, isolation, and setup.
+1. Create a workspace at the [hosted console](https://api-impact-console.vercel.app/). Leave sample data unchecked. No workspace file is required.
+2. In **Connect**, enter your deployed OpenAPI JSON URL or upload a bundled JSON contract. Paste a GitHub repository or open PR URL and check the spec path.
+3. Choose **Get impact report**. Inspect the findings and saved snapshot in **History**. Public repos work without a token for reading. For private repos use a short-lived, repository-scoped GitHub token.
+4. Open **Set up FastAPI or Express** for your collector kit and code. Deploy the instrumented route, make an authenticated request, check traffic and rerun. From a PR report, preview the optional aggregate comment before posting.
+
+The [console guide](docs/console.md) covers access, evidence interpretation, privacy and pilot limits. For an isolated example, check **Start with sample data** at signup.
 
 ## Monitor API health and customer failures
 

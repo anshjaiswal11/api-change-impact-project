@@ -15,7 +15,7 @@ from uuid import UUID
 import psycopg
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import TypeAdapter
 from starlette.types import ASGIApp, Receive, Scope, Send
@@ -235,14 +235,20 @@ def create_app(
     def dashboard_index():
         return FileResponse(console / "index.html", headers={
             "Content-Security-Policy": "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; "
-                                       "object-src 'none'; form-action 'none'; connect-src 'self'",
+                                       "object-src 'none'; form-action 'none'; connect-src 'self' https://api.github.com",
             "Referrer-Policy": "no-referrer", "Cache-Control": "no-store",
             "X-Content-Type-Options": "nosniff",
         })
 
+    @app.get("/console/collectors.zip", include_in_schema=False)
+    def collectors():
+        from onboarding.build_kit import collector_archive
+        return Response(content=collector_archive(), media_type="application/zip",
+                        headers={"Content-Disposition": 'attachment; filename="collectors.zip"'})
+
     @app.get("/console/{asset}", include_in_schema=False)
     def dashboard_asset(asset: str):
-        if asset not in {"app.js", "style.css", "sandbox.js"}:
+        if asset not in {"app.js", "style.css", "sandbox.js", "connect.js", "github.js"}:
             raise HTTPException(status_code=404, detail="Asset not found.")
         return FileResponse(console / asset, headers={"Cache-Control": "no-cache"})
 

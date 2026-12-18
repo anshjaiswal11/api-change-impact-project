@@ -1,7 +1,9 @@
-import {tenant, service, serviceId, runtime, scope, simulate, spec, configure} from './sandbox.js';
+import {connector} from './connect.js';
+import {environment, selectEnvironment, tenant, service, serviceId, runtime, scope, simulate, spec, configure} from './sandbox.js';
 
 const $ = id => document.getElementById(id);
 const paths = {
+  Connect:'M9 14L15 8 M10 6l2-2a5 5 0 0 1 7 7l-2 2 M14 18l-2 2a5 5 0 0 1-7-7l2-2',
   Workspace:'M12 3v4 M12 17v4 M3 12h4 M17 12h4 M6 6l2 2 M16 16l2 2 M6 18l2-2 M16 8l2-2 M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0',
   Overview:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
   Customers:'M16 20v-2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v2 M13 7a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0 M16 4a3 3 0 0 1 0 6 M18 14q4 0 4 6',
@@ -20,7 +22,7 @@ document.querySelectorAll('.brand').forEach(el=>el.append($('logo').content.clon
 $('run').insertAdjacentHTML('afterbegin', icon('Play'));
 $('refresh').innerHTML=icon('Refresh');
 const nav = document.querySelector('nav');
-const pages = ['Overview','Customers','Incidents','Alerts','Contracts','History','Workspace'];
+const pages = ['Overview','Connect','Customers','Incidents','Alerts','Contracts','History','Workspace'];
 nav.innerHTML=pages.map(name=>`<button data-page="${name}">${icon(name)}${name}</button>`).join('');
 const esc = value => String(value ?? '—').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const pct = value => value == null ? '—' : (value*100).toFixed(1)+'%';
@@ -40,12 +42,20 @@ const table = (columns,rows,empty='No records yet.') => rows.length ?
 const stat = (name,value,detail,ico) => `<div class="stat"><div class="row">${name}${icon(ico)}</div><b>${value}</b><span class="small">${detail}</span></div>`;
 let keys, dashboard, current='Overview', loading=false, graph='p95_ms', report, draft, submit, names={};
 const view=$('view');
+const live=connector({call,esc,action,tag,card,heading,results,notify,load,table});
+function mode(value) {
+  selectEnvironment(value);
+  report=draft=null;
+  $('workspaceMode').textContent=value==='production'?'Live API · Production':keys.demo===false?'Sandbox · Test API':'Sandbox · Synthetic data';
+  $('run').innerHTML=value==='production'?'API & GitHub':keys.demo===false?'Connect test API':icon('Play')+'Run test';
+}
 function notify(text='',error=false) {
   $('message').hidden=!text;
   $('message').className=error?'error':'';
   $('message').textContent=text;
 }
 async function call(path,role='admin',body,method=body?'POST':'GET') {
+  if (new URL(path,location.origin).origin!==location.origin) throw new Error('Invalid workspace request.');
   const response=await fetch(path,{method,cache:'no-store',redirect:'error',
     headers:{Authorization:'Bearer '+keys[role],...(body?{'Content-Type':'application/json'}:{})},
     body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(50000)});
@@ -101,10 +111,11 @@ async function connect(data,creating=false) {
       } catch {message='Workspace created. The sample run could not finish. Use Run test to retry.';}
     }
     $('workspaceName').textContent=legacy?'Orders API':keys.workspace;
-    $('workspaceMode').textContent=keys.demo===false?'Sandbox · Test API':'Sandbox · Synthetic data';
-    $('run').innerHTML=keys.demo===false?'Connect API':icon('Play')+'Run test';
+    nav.querySelector('[data-page="Connect"]').hidden=legacy;
+    const saved=!legacy && await live.restore();
+    mode(saved || keys.demo===false?'production':'sandbox');
     $('logout').textContent=legacy?'Disconnect':'Sign out';
-    await load(creating && keys.demo===false?'Workspace':'Overview');
+    await load(environment==='production'?'Connect':'Overview');
   } catch(e) {keys=null; throw e;}
   $('auth').reset();
   $('shell').hidden=false;
@@ -122,7 +133,7 @@ let signingIn=false;
 function toggleLogin(login) {
   signingIn=login;
   $('welcomeTitle').textContent=login?'Welcome back':'Create your workspace';
-  $('intro').textContent=login?'Sign in to continue where you left off.':'See which customers an API change could affect. Start with sample data or connect a test API.';
+  $('intro').textContent=login?'Sign in to continue where you left off.':'See which customers an API change could affect. Connect your API and GitHub repository.';
   $('password').autocomplete=login?'current-password':'new-password';
   $('demoChoice').hidden=login;
   $('enter').textContent=login?'Sign in →':'Create workspace →';
@@ -139,7 +150,7 @@ $('reveal').onclick=()=>{
 };
 $('demo').onchange=()=>{
   $('demoHint').textContent=$('demo').checked?'Explore an example API with traffic and three customers.':
-    'Start empty. We’ll show you how to connect your test API.';
+    'Leave unchecked to connect your API and GitHub.';
 };
 $('auth').onsubmit=e=>{
   e.preventDefault();
@@ -248,12 +259,12 @@ function overview() {
     <div class="row"><span>Budget used · ${budget.objectives.window}</span><b>${pct(budget.consumed_fraction)}</b></div></div>`;
   const rows=d.endpoint.items.map(({subject,observed:m,health})=>[
     tag(subject.split(' ')[0],'green')+`<code>${esc(subject.slice(subject.indexOf(' ')+1))}</code>`,num(m.requests),pct(m.error_rate),ms(m.p95_ms),ms(m.p99_ms),status(health.status)]);
-  return heading('Runtime overview',(keys.demo===false?'Test API':'Orders API')+' · Compare the selected window with the preceding period.')+
-    (!o.requests?(keys.demo===false?`<div class="row card pad"><p>Waiting for your first test request.</p>${action('Connect API','test')}</div>`:
+  return heading('Runtime overview',(environment==='production'?'Live API':keys.demo===false?'Test API':'Orders API')+' · Compare the selected window with the preceding period.')+
+    (!o.requests?(environment==='production'?`<div class="row card pad"><p>No runtime requests in this window.</p>${action('Check collector','live:open')}</div>`:keys.demo===false?`<div class="row card pad"><p>Waiting for your first test request.</p>${action('Connect API','test')}</div>`:
       `<div class="row card pad"><p>No recent traffic. Add a synthetic baseline and a test release.</p>${action('Run a scenario','test')}</div>`):'')+
     `<div class="stats">${stats}</div><div class="charts">${card('Request trend','<div class="pad" id="plot">'+chart()+'</div>',
     '<select id="metric" aria-label="Chart metric"><option value="p95_ms">P95 latency</option><option value="requests">Requests</option><option value="rate_5xx">5xx rate</option></select>')}${card('Health score','<div class="health">'+gauge+'</div>',status(h.status))}</div>`+
-    card('Endpoints',table(['Operation','Requests','Error rate','P95','P99','Health'],rows,'Run a test to populate endpoint metrics.'),action('View customers','customers'))+
+    card('Endpoints',table(['Operation','Requests','Error rate','P95','P99','Health'],rows,'Waiting for requests in this window.'),action('View customers','customers'))+
     card('Measurement details',`<div class="pad"><p>${time(o.start)} – ${time(o.end)} · Minimum ${o.coverage.minimum_samples} samples. Health is a heuristic. Empty periods do not establish availability.</p>${json('Score contributions and objective', {health:h,budget})}</div>`);
 }
 
@@ -301,16 +312,17 @@ function results(r,b) {
   return content;
 }
 function contracts() {
-  const editor=(id,label,candidate)=>`<label>${label}<textarea id="${id}" spellcheck="false">${esc(draft?.[id]??JSON.stringify(spec(candidate),null,2))}</textarea></label>`;
-  return heading('Contract analysis','Edit the bundled OpenAPI JSON below. The example removes tracking_code from GET /orders/{id}.')+
+  const prod=environment==='production';
+  const editor=(id,label,candidate)=>`<label>${label}<textarea id="${id}" spellcheck="false">${esc(draft?.[id]??(prod?'':JSON.stringify(spec(candidate),null,2)))}</textarea></label>`;
+  return heading('Contract analysis',prod?'Paste two bundled OpenAPI JSON documents or open Connect to compare with GitHub.':'Edit the bundled OpenAPI JSON below. The example removes tracking_code from GET /orders/{id}.')+
     card('Compare specifications',`<div class="pad"><div class="two">${editor('baseline','Baseline',false)}${editor('candidate','Candidate',true)}</div></div>
-    <div class="pad row"><p class="small">Saves technical and business reports. Use synthetic data only.</p><button class="primary" data-cmd="compare">Analyze impact</button></div>`,action('Reset example','reset'))+
+    <div class="pad row"><p class="small">Saves technical and business reports. ${prod?'Uses production evidence.':'Use synthetic data only.'}</p><button class="primary" data-cmd="compare">Analyze impact</button></div>`,action(prod?'Clear':'Reset example','reset'))+
     (report?results(...report):'');
 }
 async function historyPage(){
   const [list,technical,life]=await Promise.all([call(tenant+'/business-impact/reports?'+scope),
     call(service+'/impact-reports','report'),call(tenant+'/lifecycle/deprecations?'+scope)]);
-  const saved=technical.reports.map(r=>[time(r.analyzed_at),esc(r.baseline_version),esc(r.candidate_version),
+  const saved=technical.reports.filter(r=>r.environment===environment).map(r=>[time(r.analyzed_at),esc(r.baseline_version),esc(r.candidate_version),
     r.finding_count,r.total_known_consumers,action('Open report','report',r.report_id)]);
   const lifecycle=life.items.map(r=>[esc(r.component.api_version),esc(r.component.path_template),esc(r.component.kind),status(r.status),esc(r.sunset_on)]);
   draftReports=new Map(list.reports.map(b=>[b.technical_report.report_id,b.report_id]));
@@ -323,8 +335,13 @@ function workspace(){
     <p>${keys.tenant_id?'Sign in with your workspace name and password whenever you return. A file is optional.':'Use the original launcher or your private file to return to this workspace.'}</p>
     ${action('Download workspace file','backup')}
     <p class="small">This backup grants access to ${esc(keys.workspace)}. Keep it private and out of Git. It contains access keys, not a copy of your data.</p>
-    <p class="small">Tenant <code>${esc(keys.tenant_id||'sandbox')}</code> · Service <code>${esc(serviceId)}</code> · Environment <code>sandbox</code></p>
+    <p class="small">Tenant <code>${esc(keys.tenant_id||'sandbox')}</code> · Service <code>${esc(serviceId)}</code> · Environment <code>${environment}</code></p>
     </div>`);
+  const switcher=keys.tenant_id?card('Data environment',`<div class="pad row">
+    <p>Live API and sandbox reports use separate evidence.</p>
+    ${action(environment==='production'?'View sandbox':'View live API','switch')}</div>`):'';
+  if (environment==='production') return heading(esc(keys.workspace),'Workspace settings')+
+    card('API & GitHub',`<div class="pad">${action('Manage connection','live:open')}</div>`)+switcher+backup;
   const endpoint=location.origin+'/v1/services/'+serviceId+'/telemetry';
   const code=`import os
 from impact.collector import FastAPICollector
@@ -347,17 +364,18 @@ collector = FastAPICollector(
     <p class="small">Each click adds one test event. The health score requires at least 20 samples by default.</p></div>`);
   return heading(esc(keys.workspace),'Workspace settings')+
     `<section id="setup">${keys.demo===false?connectCard:card('Explore the demo',`<div class="pad"><p>Use Run test for more traffic. Try Contracts to see how a field removal affects the three example accounts.</p>
-    <p>To connect a test API without sample data, sign out and create another workspace with sample data unchecked.</p></div>`)}</section>`+backup;
+    <p>To connect a test API without sample data, sign out and create another workspace with sample data unchecked.</p></div>`)}</section>`+switcher+backup;
 }
 let draftReports=new Map();
 async function load(page=current) {
   if (['Overview','Customers','Incidents'].includes(page)) {
     dashboard=await rt('/dashboard',undefined,undefined,'&window='+$('window').value);
   }
-  const render={Overview:overview,Customers:customers,Incidents:incidents,Alerts:alerts,Contracts:contracts,History:historyPage,Workspace:workspace};
+  const render={Connect:live.render,Overview:overview,Customers:customers,Incidents:incidents,Alerts:alerts,Contracts:contracts,History:historyPage,Workspace:workspace};
   const content=await render[page]();
   current=page;
   view.innerHTML=content;
+  if(page==='Connect') live.chooseRoute();
   if ($('metric')) $('metric').value=graph;
   $('window').hidden=!['Overview','Customers'].includes(page);
   $('stamp').textContent='Updated '+new Date().toLocaleTimeString();
@@ -383,6 +401,7 @@ $('form').onsubmit=e=>{
   });
 };
 function test(){
+  if(environment==='production') return work(()=>load('Connect'));
   if (keys.demo===false) return work(()=>load('Workspace'));
   promptForm('Run a traffic test',`<label>Scenario<select name="mode"><option value="errors">503 errors & latency spike</option><option value="slow">Latency spike only</option><option value="healthy">Healthy traffic</option></select></label>
     <p>Add 480 synthetic requests across two five-minute windows, then evaluate the Orders API. Repeated runs accumulate in the same sandbox.</p>`,
@@ -397,10 +416,16 @@ function showDetail(content) {
   $('detail').scrollIntoView({block:'nearest'});
 }
 async function command(cmd,id){
+  if(cmd==='switch'){
+    mode(environment==='production'?'sandbox':'production');
+    return load(environment==='production'?'Connect':'Overview');
+  }
+  if(cmd.startsWith('live:') && keys.tenant_id) return live.command(cmd.slice(5),id,()=>mode('production'));
+  if(cmd==='ping' && environment!=='sandbox') return;
   if(cmd==='backup') return downloadWorkspace();
   if(cmd==='copy'){
     await navigator.clipboard.writeText(keys.ingest);
-    notify('Ingestion key copied. Store it in your test server’s private environment.');
+    notify('Ingestion key copied. Store it in your server’s private environment.');
     return;
   }
   if(cmd==='ping'){
@@ -458,7 +483,7 @@ async function command(cmd,id){
   if(cmd==='reset'){draft=report=null;return load();}
   if(cmd==='compare'){
     const parse=id=>{try{return JSON.parse($(id).value);}catch{throw new Error('Check the '+id+' JSON syntax.');}};
-    const r=await call(service+'/impact-reports','report',{baseline:parse('baseline'),candidate:parse('candidate'),field_level:true,environment:'sandbox'});
+    const r=await call(service+'/impact-reports','report',{baseline:parse('baseline'),candidate:parse('candidate'),field_level:true,environment});
     report=[r];
     const b=await call(tenant+'/business-impact/reports','admin',{service_id:serviceId,technical_report_id:r.report_id});
     report.push(b);
@@ -482,5 +507,5 @@ view.onclick=e=>{
   const button=e.target.closest('[data-cmd]');
   if(button) work(()=>command(button.dataset.cmd,button.dataset.id));
 };
-view.onchange=e=>{if(e.target.id==='metric'){graph=e.target.value;$('plot').innerHTML=chart();}};
-view.oninput=()=>{if($('baseline'))draft={baseline:$('baseline').value,candidate:$('candidate').value};};
+view.onchange=e=>{if(current==='Connect')live.change(e.target);if(e.target.id==='metric'){graph=e.target.value;$('plot').innerHTML=chart();}};
+view.oninput=e=>{if(e.target.id==='pointer')live.updateCode();if($('baseline'))draft={baseline:$('baseline').value,candidate:$('candidate').value};};
