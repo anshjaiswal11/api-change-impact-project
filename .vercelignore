@@ -8,4 +8,5 @@ integrations/
 onboarding/
 onboard_customer.py
 tests/
+*.impact.json
 requirements-dev.txt

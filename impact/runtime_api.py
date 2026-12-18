@@ -8,11 +8,11 @@ from .business_store import BusinessConflict, BusinessLimit, BusinessNotFound
 from .lifecycle_notify import MAX_ATTEMPTS, delivery_error
 from .models import Environment, OpaqueId
 from .runtime_engine import (
-    budget, create_incident, deployment_comparison, diagnostics, evaluate, review_record, technical_report, update_incident,
+    budget, create_incident, deployment_comparison, diagnostics, evaluate, review_record, technical_report, timeline, update_incident,
 )
 from .runtime_models import (
     Alert, Anomaly, Delivery, Deployment, Incident, IncidentInput, IncidentPatch, MetricsQuery, Objectives, Policy,
-    Resolve, Review, Scope, SECONDS,
+    Resolve, Review, Scope, SECONDS, Window,
 )
 from .runtime_store import RuntimeStore
 
@@ -66,16 +66,17 @@ def add_runtime_routes(router: APIRouter, evidence, role, admin, adapters=None) 
         return metrics(tenant_id, query.model_copy(update={"group_by": "customer"}))
 
     @api.get("/dashboard")
-    def dashboard(tenant_id: OpaqueId, target: Target) -> dict:
+    def dashboard(tenant_id: OpaqueId, target: Target, window: Window | None = None) -> dict:
         now = utcnow()
         with store.session(tenant_id, target) as session:
-            query = MetricsQuery(**target.model_dump(), window=session.policy.window, limit=10)
+            query = MetricsQuery(**target.model_dump(), window=window or session.policy.window, limit=10)
             samples = session.samples(now - timedelta(seconds=2 * SECONDS[query.window]), now)
             panels = {group: diagnostics(session, query.model_copy(update={"group_by": group}), now, samples)
                       for group in ("service", "endpoint", "customer", "version")}
             releases = session.records("deployment", limit=3)
+            series = timeline(samples, now - timedelta(seconds=2 * SECONDS[query.window]), now, session.policy.min_samples)
             del samples
-            return {**target.model_dump(), "as_of": now, **panels, "error_budget": budget(session, now),
+            return {**target.model_dump(), "as_of": now, **panels, "timeline": series, "error_budget": budget(session, now),
                     "active_anomalies": session.records("anomaly", active=True, limit=20),
                     "open_incidents": session.records("incident", active=True, limit=20),
                     "deployments": [deployment_comparison(session, release, now) for release in releases]}

@@ -15,7 +15,7 @@ from uuid import UUID
 import psycopg
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import TypeAdapter
 from starlette.types import ASGIApp, Receive, Scope, Send
@@ -222,6 +222,23 @@ def create_app(
             {"detail": "The impact database is temporarily unavailable."}, status_code=503,
             headers={"Retry-After": "5"},
         )
+
+    console = Path(__file__).with_name("console")
+
+    @app.get("/", include_in_schema=False)
+    def dashboard_index():
+        return FileResponse(console / "index.html", headers={
+            "Content-Security-Policy": "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; "
+                                       "object-src 'none'; form-action 'none'; connect-src 'self'",
+            "Referrer-Policy": "no-referrer", "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        })
+
+    @app.get("/console/{asset}", include_in_schema=False)
+    def dashboard_asset(asset: str):
+        if asset not in {"app.js", "style.css", "sandbox.js"}:
+            raise HTTPException(status_code=404, detail="Asset not found.")
+        return FileResponse(console / asset, headers={"Cache-Control": "no-cache"})
 
     @app.get("/healthz")
     def health() -> dict[str, str]:

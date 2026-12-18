@@ -13,6 +13,9 @@ dynamic = ["dependencies"]
 [tool.setuptools]
 packages = ["impact"]
 
+[tool.setuptools.package-data]
+impact = ["console/*.html", "console/*.js", "console/*.css"]
+
 [tool.setuptools.dynamic]
 dependencies = {file = ["requirements.txt"]}
 
