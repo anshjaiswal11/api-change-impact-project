@@ -23,6 +23,7 @@ from .contract_diff import ContractDiff
 from .lifecycle_api import add_lifecycle_routes
 from .models import Environment, IsoTimestamp, OpaqueId
 from .store import EvidenceStore
+from .runtime_api import add_runtime_routes
 
 
 _BUSINESS_TOKEN = re.compile(rb"biz_[A-Za-z0-9_-]{43}")
@@ -32,7 +33,7 @@ MappingCursor = Annotated[str | None, Query(pattern=r"^[A-Za-z0-9_-]{1,64}/[a-z]
 
 def add_business_routes(
     app: FastAPI, evidence: EvidenceStore, bearer: HTTPBearer, require_operator, environment_digests: set[str],
-    diff: ContractDiff,
+    diff: ContractDiff, runtime_adapters=None,
 ) -> None:
     store = BusinessStore(evidence)
     router = APIRouter(prefix="/v3/tenants/{tenant_id}", tags=["Business intelligence"])
@@ -195,4 +196,5 @@ def add_business_routes(
         return {"deleted": store.prune_reports(tenant_id, before)}
 
     add_lifecycle_routes(router, evidence, diff, role, admin)
+    add_runtime_routes(router, evidence, role, admin, runtime_adapters)
     app.include_router(router)

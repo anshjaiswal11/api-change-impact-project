@@ -108,8 +108,9 @@ class EvidenceStore:
                 connection,
                 """SELECT 1 FROM service_evidence_state WHERE service_id = ? AND has_evidence = 1
                    UNION ALL SELECT 1 FROM evidence WHERE service_id = ?
-                   UNION ALL SELECT 1 FROM impact_reports WHERE service_id = ? LIMIT 1""",
-                (service_id, service_id, service_id),
+                   UNION ALL SELECT 1 FROM impact_reports WHERE service_id = ?
+                   UNION ALL SELECT 1 FROM runtime_events WHERE service_id = ? LIMIT 1""",
+                (service_id, service_id, service_id, service_id),
             ).fetchone()
             if existing:
                 current = self._credential_digests(connection, service_id)

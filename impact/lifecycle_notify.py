@@ -55,6 +55,10 @@ def retry_delivery(store, tenant: str, notification_id: UUID, adapters: dict[Cha
     notification = store.claim_notification(tenant, notification_id)
     if notification.status != "delivering":
         return notification
+    return store.finish_delivery(notification, delivery_error(notification, adapters))
+
+
+def delivery_error(notification, adapters) -> str | None:
     adapter = adapters.get(notification.channel)
     error = None
     if adapter is None:
@@ -64,4 +68,4 @@ def retry_delivery(store, tenant: str, notification_id: UUID, adapters: dict[Cha
             adapter.deliver(notification, idempotency_key=str(notification.notification_id))
         except Exception:
             error = "The delivery adapter returned an error."
-    return store.finish_delivery(notification, error)
+    return error

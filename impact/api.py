@@ -29,9 +29,11 @@ from .models import (
     ConsumerEvidencePage, ContentDigest, CredentialRegistration, Direction, EvidenceBatch, FindingPage,
     HistoricalImpactReport, ImpactReport, IngestionResult, IntelligenceQuery, InteractionBatch, InteractionObservation,
     InventoryPage, IsoTimestamp, JsonPointer, Method, OpaqueId, RelationshipPage, ReportAnalysisRequest,
-    ReportComparison, ReportPage, ReportRequest, ResponseObservation, Route, ServiceCoverage,
+    ReportComparison, ReportPage, ReportRequest, ResponseObservation, Route, RuntimeBatch, ServiceCoverage,
 )
 from .reports import build_report
+from .runtime_notify import RuntimeAdapter
+from .runtime_store import RuntimeRateLimit, RuntimeStore
 from .store import CredentialConflict, EventIdConflict, EvidenceExpired, EvidenceStore, ReportNotFound
 
 
@@ -114,7 +116,7 @@ def _service_tokens(variable: str, operator_token: str) -> dict[str, bytes]:
 
 def create_app(
     *, db_path: Path | None = None, oasdiff_path: str | None = None, api_token: str | None = None,
-    database_url: str | None = None,
+    database_url: str | None = None, runtime_adapters: dict[str, dict[str, RuntimeAdapter]] | None = None,
 ) -> FastAPI:
     token = api_token if api_token is not None else os.environ.get("API_IMPACT_TOKEN", "")
     if not _valid_token(token):
@@ -147,7 +149,7 @@ def create_app(
 
     app = FastAPI(
         title="API Change Impact",
-        version="0.7.0",
+        version="0.8.0",
         description="Join OpenAPI changes with service-scoped request, response, and dependency evidence.",
         lifespan=lifespan,
     )
@@ -243,6 +245,17 @@ def create_app(
     @app.delete("/v1/services/{service_id}/credentials", dependencies=[Depends(require_operator)])
     def revoke_service(service_id: OpaqueId) -> dict[str, bool]:
         return {"revoked": store.revoke_credentials(service_id)}
+
+    runtime = RuntimeStore(store)
+
+    @app.post("/v1/services/{service_id}/telemetry", dependencies=[Depends(authorize_ingestion)])
+    def ingest_runtime(service_id: OpaqueId, batch: RuntimeBatch) -> IngestionResult:
+        try:
+            inserted = runtime.ingest(service_id, batch.events)
+        except RuntimeRateLimit:
+            raise HTTPException(status_code=429, detail="Runtime ingestion quota reached.",
+                                headers={"Retry-After": "60"}) from None
+        return IngestionResult(inserted=inserted, duplicates=len(batch.events) - inserted)
 
     @app.post("/v1/services/{service_id}/evidence")
     def ingest(
@@ -385,6 +398,6 @@ def create_app(
         deleted, cutoff = store.expire_evidence(service_id, before)
         return {"deleted": deleted, "retained_since": cutoff}
 
-    add_business_routes(app, store, bearer, require_operator, environment_digests, contract_diff)
+    add_business_routes(app, store, bearer, require_operator, environment_digests, contract_diff, runtime_adapters)
     add_service_lifecycle_preview(app, store, contract_diff, authorize_report)
     return app
