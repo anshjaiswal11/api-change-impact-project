@@ -272,6 +272,7 @@ class NormalizedChange(V2Model):
         "request_body_required_changed", "request_body_removed", "request_body_added",
         "property_removed", "property_added", "type_changed", "required_changed", "nullable_changed",
         "schema_added", "schema_removed", "enum_changed", "array_items_changed", "composition_changed",
+        "parameter_required", "max_length_changed", "minimum_changed", "compatibility_rule",
     ]
     severity: Literal["breaking", "potentially_breaking", "non_breaking"]
     breaking: bool
@@ -339,7 +340,17 @@ class ReportFinding(V2Model):
     field_evidence: "FindingFieldEvidence | None" = Field(default=None, exclude_if=lambda value: value is None)
 
 
+class ReviewCounts(V2Model):
+    request_senders: int
+    response_recipients: int
+    confirmed_consumers: int
+    evidence_gaps: int
+
+
 class ReportMetadata(V2Model):
+    analysis_status: Literal["partial", "complete", "unassessed"] = "unassessed"
+    analysis_gaps: list[str] = Field(default_factory=list)
+    review_counts: ReviewCounts | None = None
     report_id: UUID
     service_id: OpaqueId
     schema_version: Literal[2] = 2
@@ -362,6 +373,8 @@ class ReportMetadata(V2Model):
 
 
 class HistoricalImpactReport(ReportMetadata):
+    compatibility_rules: dict[str, list[str]] = Field(default_factory=dict)
+    operations: list[tuple[Method, Route, int]] = Field(default_factory=list)
     findings: list[ReportFinding]
 
 

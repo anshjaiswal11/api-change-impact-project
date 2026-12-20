@@ -1,4 +1,8 @@
-# API Change Impact
+# SpecFerry · API Change Impact
+
+[Free release review backend · setup, API calls, migration and verification](docs/specferry.md)
+
+Version 0.9.0 brings proposed request checks into the customer's FastAPI process. A release owner can follow a GitHub advisory into a private partner report, assign migrations, review client tests and compare 400 and 422 rates after deployment. The technical and business APIs remain available. No subscription or payment is required.
 
 A backend for release reviewers who need to know which customer integrations a REST API change could affect. It compares bundled OpenAPI specifications with oasdiff and joins findings to privacy-conscious evidence in PostgreSQL or SQLite. It provides field-level evidence, tenant-scoped business impact, deprecation and migration tracking, and runtime health diagnostics for operators.
 

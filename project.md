@@ -1,6 +1,12 @@
-# API Change Impact
+# SpecFerry · API Change Impact
 
-**Product roadmap status on 16 December 2026 is early Pilot, the second stage in the strategy PDF.** The existing backend and GitHub workflow are live. At the last pilot verification, Devfolio had one authenticated account observation on the selected customer route and CodeRev had yet to receive its first one. Pilot adoption and willingness-to-pay targets remain open.
+## First 30 days of backend engineering
+
+The [release review guide](docs/specferry.md) maps the engineering plan to working endpoints and tests. This free pilot supports a reviewed FastAPI operation, advisory GitHub reporting, local validation, partner ownership, approved notices and version-aware rollout checks. The graph and flow-tree interface is a separate pass. Pilot adoption still needs field verification.
+
+## Earlier pilot baseline
+
+**Product roadmap status on 16 December 2026 is early Pilot, the second stage in the strategy PDF.** The existing backend and GitHub workflow are live. At the last pilot verification, Devfolio had one authenticated account observation on the selected customer route and CodeRev had yet to receive its first one. Pilot adoption still needs independent verification.
 
 ## Self-service pilot
 

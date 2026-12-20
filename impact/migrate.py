@@ -230,6 +230,65 @@ CONSOLE_WORKSPACES = (
     "CREATE INDEX console_limits_expiry ON console_limits (expires)",
 )
 
+RELEASE_REVIEWS = (
+    "ALTER TABLE github_jobs ADD COLUMN review_id TEXT",
+    "ALTER TABLE github_jobs ADD COLUMN merge_review_id TEXT",
+    "ALTER TABLE github_jobs ADD COLUMN merge_state TEXT",
+    "ALTER TABLE github_jobs ADD COLUMN merge_delivery TEXT",
+    """CREATE TABLE review_rules (
+        bundle_id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, service_id TEXT NOT NULL, environment TEXT NOT NULL,
+        revision TEXT NOT NULL, baseline_digest TEXT NOT NULL, candidate_digest TEXT NOT NULL,
+        report_id TEXT NOT NULL, issued_at TEXT NOT NULL, rules_json TEXT NOT NULL,
+        FOREIGN KEY (tenant_id, service_id) REFERENCES business_services(tenant_id, service_id),
+        FOREIGN KEY (service_id, report_id) REFERENCES impact_reports(service_id, report_id)
+    )""",
+    """CREATE INDEX review_revision ON review_rules
+       (tenant_id, service_id, environment, revision, baseline_digest, candidate_digest, issued_at)""",
+    """CREATE TABLE review_counts (
+        service_id TEXT NOT NULL, event_id TEXT NOT NULL, bundle_id TEXT NOT NULL REFERENCES review_rules(bundle_id),
+        minute TEXT NOT NULL, counts_json TEXT NOT NULL, PRIMARY KEY (service_id, event_id)
+    )""",
+    "CREATE INDEX review_buckets ON review_counts(bundle_id, minute)",
+    """CREATE TABLE release_reviews (
+        tenant_id TEXT NOT NULL, review_id TEXT NOT NULL, technical_id TEXT NOT NULL,
+        snapshot TEXT NOT NULL, PRIMARY KEY (tenant_id, review_id),
+        FOREIGN KEY (tenant_id, review_id) REFERENCES business_reports(tenant_id, report_id) ON DELETE CASCADE
+    )""",
+    "CREATE INDEX release_source ON release_reviews(tenant_id, technical_id)",
+    """CREATE TABLE partner_tasks (
+        tenant_id TEXT NOT NULL, task_id TEXT NOT NULL, review_id TEXT NOT NULL, consumer_id TEXT NOT NULL,
+        change_id TEXT NOT NULL, task_json TEXT NOT NULL, PRIMARY KEY(tenant_id, task_id),
+        UNIQUE (tenant_id, review_id, consumer_id, change_id),
+        FOREIGN KEY (tenant_id, review_id) REFERENCES release_reviews(tenant_id, review_id) ON DELETE CASCADE
+    )""",
+    """CREATE TABLE partner_keys (
+        tenant_id TEXT NOT NULL, task_id TEXT NOT NULL, key_id TEXT NOT NULL, digest TEXT NOT NULL UNIQUE,
+        purpose TEXT NOT NULL, expires_at TEXT NOT NULL, PRIMARY KEY (tenant_id, key_id),
+        FOREIGN KEY (tenant_id, task_id) REFERENCES partner_tasks(tenant_id, task_id) ON DELETE CASCADE
+    )""",
+    """CREATE TABLE partner_tests (
+        tenant_id TEXT NOT NULL, task_id TEXT NOT NULL, test_id TEXT NOT NULL, key_id TEXT NOT NULL,
+        observed_at TEXT NOT NULL, result_json TEXT NOT NULL, PRIMARY KEY(tenant_id, test_id),
+        FOREIGN KEY (tenant_id, task_id) REFERENCES partner_tasks(tenant_id, task_id) ON DELETE CASCADE
+    )""",
+    "CREATE INDEX tests_by_task ON partner_tests(tenant_id, task_id, observed_at)",
+    """CREATE TABLE release_decisions (
+        tenant_id TEXT NOT NULL, review_id TEXT NOT NULL, event_id TEXT NOT NULL, recorded_at TEXT NOT NULL,
+        decision_json TEXT NOT NULL, PRIMARY KEY(tenant_id, review_id, event_id),
+        FOREIGN KEY (tenant_id, review_id) REFERENCES release_reviews(tenant_id, review_id) ON DELETE CASCADE
+    )""",
+    """CREATE TABLE review_workflows (
+        service_id TEXT NOT NULL REFERENCES business_services(service_id), environment TEXT NOT NULL,
+        name TEXT NOT NULL, settings TEXT NOT NULL, PRIMARY KEY (service_id, environment, name)
+    )""",
+    """CREATE TABLE outcome_events (
+        service_id TEXT NOT NULL, environment TEXT NOT NULL, correlation_id TEXT NOT NULL,
+        phase TEXT NOT NULL, at_time TEXT NOT NULL, payload TEXT NOT NULL,
+        PRIMARY KEY (service_id, environment, correlation_id, phase)
+    )""",
+    "CREATE INDEX outcome_window ON outcome_events(service_id, environment, phase, at_time)",
+)
+
 MIGRATIONS = (
     BASE_SCHEMA, REPORT_HISTORY, FIELD_INTELLIGENCE, BUSINESS_INTELLIGENCE, LIFECYCLE_INTELLIGENCE, RUNTIME_HEALTH,
     CONSOLE_WORKSPACES,
@@ -255,6 +314,7 @@ MIGRATIONS = (
             PRIMARY KEY(link_id, pull_number)
         )""",
     ),
+    RELEASE_REVIEWS,
 )
 
 

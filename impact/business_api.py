@@ -10,7 +10,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
-from .business import calculate_report, calculate_scenario, compare_business_reports
+from .business import calculate_scenario, compare_business_reports
 from .business_import import MAX_CSV_BYTES, parse_customers_csv
 from .business_models import (
     AccountMappings, AccountStatus, AssessmentCustomerPage, BusinessAuditPage, BusinessComparison, BusinessHistoryPage,
@@ -26,6 +26,9 @@ from .lifecycle_api import add_lifecycle_routes
 from .models import Environment, IsoTimestamp, OpaqueId
 from .store import EvidenceStore
 from .runtime_api import add_runtime_routes
+from .releases import add_release_routes
+from .partners import add_partner_routes
+from .validation import add_validation_routes
 from .workspaces import limit_workspace_write
 
 
@@ -36,7 +39,7 @@ MappingCursor = Annotated[str | None, Query(pattern=r"^[A-Za-z0-9_-]{1,64}/[a-z]
 
 def add_business_routes(
     app: FastAPI, evidence: EvidenceStore, bearer: HTTPBearer, require_operator, environment_digests: set[str],
-    diff: ContractDiff, runtime_adapters=None,
+    diff: ContractDiff, ingestion, runtime_adapters=None, partner_destinations=None,
 ) -> None:
     store = BusinessStore(evidence)
     router = APIRouter(prefix="/v3/tenants/{tenant_id}", tags=["Business intelligence"])
@@ -143,10 +146,7 @@ def add_business_routes(
 
     @router.post("/business-impact/reports", status_code=201, dependencies=[Depends(admin)])
     def save_assessment(tenant_id: OpaqueId, request: BusinessRequest) -> BusinessReport:
-        technical, accounts, signals = store.assessment_inputs(tenant_id, request.service_id, request.technical_report_id)
-        report = calculate_report(tenant_id, technical, accounts, signals, datetime.now(timezone.utc), request.max_billing_age_days)
-        store.save_report(report)
-        return report
+        return store.assess(tenant_id, request)[0]
 
     @router.get("/business-impact/summary", dependencies=[Depends(role)])
     def summary(tenant_id: OpaqueId, service_id: OpaqueId, environment: Environment | None = None) -> BusinessReportHeader:
@@ -199,6 +199,9 @@ def add_business_routes(
             raise BusinessLimit("The retention cutoff cannot be in the future.")
         return {"deleted": store.prune_reports(tenant_id, before)}
 
+    add_release_routes(app, router, evidence, role, admin, ingestion, diff)
+    add_partner_routes(router, evidence, role, admin, bearer, partner_destinations)
+    add_validation_routes(app, router, store, admin, role, ingestion)
     add_lifecycle_routes(router, evidence, diff, role, admin)
     add_connections(router, store, admin)
     add_github_routes(app, router, store, admin, diff)

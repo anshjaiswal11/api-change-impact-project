@@ -121,7 +121,17 @@ async function connect(data,creating=false) {
   $('shell').hidden=false;
   $('welcome').hidden=true;
   notify(message);
-  window.scrollTo(0,0);
+  const match=location.hash.match(/^#review=([a-f0-9-]{36})$/);
+  if(match) {
+    try {
+      const release=await call(tenant+'/release-reviews/'+match[1]);
+      const b=release.business;
+      const r=await call(service+'/impact-reports/'+b.technical_report.report_id,'report');
+      mode(b.environment);
+      await load('History');
+      showDetail(results(r,b)+card('Release review',json('Validation, predictions and decisions',release)));
+    } catch {notify('This private report is unavailable in the current workspace.',true);}
+  } else window.scrollTo(0,0);
 }
 const openFile=file=>work(async()=>{
   if (!file || file.size>4096) throw new Error('Select your private .impact.json file.');
@@ -297,11 +307,12 @@ async function alerts(){
     card('Latest alerts',table(['Condition','Scope','Severity','Status','Updated','',''],rows,'No alerts recorded.'),action('Evaluate now','evaluate'));
 }
 function results(r,b) {
-  const changes=r.findings.map(f=>[esc(f.change.method+' '+f.change.path_template),esc(f.change.field_path||'Operation'),
-    esc(f.change.change_type.replaceAll('_',' ')),status(f.change.severity),f.coverage.consumers_with_field_exposure,
+  const changes=r.findings.map(f=>[esc(f.change.method+' '+f.change.path_template),esc((f.change.metadata?.in||f.change.schema_location)+' '+(f.change.field_path||'Operation')),
+    esc(f.change.change_type.replaceAll('_',' ')),status(f.change.severity),f.field_evidence?.observed_in_request??0,f.coverage.consumers_with_field_exposure,
     f.coverage.consumers_with_confirmed_dependencies]);
-  let content=card('Contract findings',table(['Operation','Field','Change','Severity','Exposed','Confirmed'],changes,'No supported changes detected. This does not establish safety.'),
+  let content=card('Contract findings',table(['Operation','Field','Change','Severity','Senders','Recipients','Confirmed'],changes,'No supported changes detected. This does not establish safety.'),
     tag(time(r.analyzed_at)));
+  if(r.analysis_status!=='complete') content=card('Partial analysis',json('Coverage warnings',r.analysis_gaps||['Older report. Reanalyze for coverage.']))+content;
   if (b) {
     const rows=b.customers.map(c=>[esc(c.account.organization_name),tag(c.exposure),status(c.priority),
       c.counted_mrr==null?'—':esc(c.account.billing_currency)+' '+num(Number(c.counted_mrr))]);
@@ -508,4 +519,4 @@ view.onclick=e=>{
   if(button) work(()=>command(button.dataset.cmd,button.dataset.id));
 };
 view.onchange=e=>{if(current==='Connect')live.change(e.target);if(e.target.id==='metric'){graph=e.target.value;$('plot').innerHTML=chart();}};
-view.oninput=e=>{if(e.target.id==='pointer')live.updateCode();if($('baseline'))draft={baseline:$('baseline').value,candidate:$('candidate').value};};
+view.oninput=e=>{if(['pointer','requestPointer'].includes(e.target.id))live.updateCode();if($('baseline'))draft={baseline:$('baseline').value,candidate:$('candidate').value};};

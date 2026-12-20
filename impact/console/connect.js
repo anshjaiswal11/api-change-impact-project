@@ -9,21 +9,28 @@ const primary=(name,text)=>`<button class="primary" data-cmd="live:${name}">${te
 const tokenInput=id=>`<label>GitHub token<input type="password" autocomplete="off" id="${id}" placeholder="Fine-grained access token" spellcheck="false"></label>`;
 
 const count=(n,noun)=>n+' '+noun+(n===1?'':'s');
-function summary(report, test=false) {
+export function summary(report, test=false, reviewId=null) {
   const affected=report.findings.filter(f=>f.change.breaking);
-  const exposed=affected.filter(f=>f.coverage.consumers_with_field_exposure>0);
+  const exposed=affected.filter(f=>f.change.schema_location==='response' && f.coverage.consumers_with_field_exposure>0);
+  const sent=affected.filter(f=>f.field_evidence?.observed_in_request>0);
+  const c=report.review_counts;
   const confirmed=affected.filter(f=>f.coverage.consumers_with_confirmed_dependencies>0);
   return `### API impact · advisory${test?'\n\n**Verification run with controlled test traffic.**':''}
 
 Deployed contract vs PR head ${report.candidate_git_sha.slice(0,12)} · ${count(report.finding_count,'change')} · ${affected.length} breaking or potentially breaking
 
-- Changes with observed field exposure — ${exposed.length}
+**${report.analysis_status||'unassessed'} analysis** · ${report.analysis_gaps?.length||0} coverage warnings
+
+- Changes with request senders — ${sent.length}
+- Changes with response recipients — ${exposed.length}
+- Distinct request senders / response recipients / confirmed consumers — ${c?.request_senders??'unknown'} / ${c?.response_recipients??'unknown'} / ${c?.confirmed_consumers??'unknown'}
+- Risky changes with incomplete capture — ${c?.evidence_gaps??'unknown'}
 - Changes with explicit dependency confirmations — ${confirmed.length}
 - Consumers observed across this service in the 14-day window — ${report.observed_consumers_in_window}
 
 Exposure alone does not prove dependency. Missing evidence cannot establish safety.
 
-Impact report ${report.report_id} · ${report.analyzed_at}`;
+Impact report ${report.report_id} · ${report.analyzed_at}${reviewId?'\n\n[Private release report (sign in)]('+location.origin+'/#review='+reviewId+')':''}`;
 }
 
 function operations(doc) {
@@ -39,9 +46,10 @@ function operations(doc) {
   return routes;
 }
 
-function snippet(stack,[method,path,status],field) {
+export function snippet(stack,[method,path,status],field,requestField) {
   const quote=JSON.stringify;
   const fields=quote(field?[field]:[]);
+  const request=quote(requestField?[requestField]:[]);
   const op=quote(method)+', '+quote(path);
   if (stack==='express') return `// npm install @vercel/functions
 // Set API_IMPACT_SERVICE_ID=${serviceId}
@@ -55,7 +63,7 @@ const route = {
 // In your existing authenticated route, before your handler
 app.${method.toLowerCase()}(${quote(path.replace(/\{(\w+)\}/g,':$1'))}, authenticate,
   observeRuntime(route),
-  observeInteractionJson({ ...route, status: ${status}, responseFields: ${fields} }),
+  observeInteractionJson({ ...route, status: ${status}, responseFields: ${fields}${requestField?', requestFields: '+request:''} }),
   handler);`;
   return `# python -m pip install ./collector
 import os
@@ -68,6 +76,7 @@ collector = FastAPICollector(
     ingest_token=os.environ["API_IMPACT_INGEST_TOKEN"],
     environment="production",
     rules={(${op}, ${status}): ${fields}},
+    ${requestField?'request_rules={('+op+'): '+request+'},':''}
     runtime_routes=[(${op})],
 )
 
@@ -86,7 +95,8 @@ app.router.route_class = collector.route_class()
 }
 
 export function connector({call,esc,action,tag,card,heading,results,notify,load,table}) {
-  let saved,report,token='',routes=[],file,editing=false,posted;
+  let saved,report,token='',routes=[],file,editing=false,posted,business;
+  const preview=(r,test=false)=>summary(r,test,business?.technical_report.report_id===r.report_id?business.report_id:null);
   const appPath=()=>tenant+'/github';
   let app={}, lastStart=0, manual=false;
   function githubPanel() {
@@ -187,7 +197,9 @@ export function connector({call,esc,action,tag,card,heading,results,notify,load,
     }
     if(cmd==='job'){
       const r=await call(reportPath(id),'report');
-      $('jobReport').innerHTML=results(r,null);
+      const job=app.jobs.find(j=>j.report_id===id);
+      const b=job?.business_report_id?await call(tenant+'/business-impact/reports/'+job.business_report_id):null;
+      $('jobReport').innerHTML=results(r,b);
       return;
     }
     if(cmd==='retry'){
@@ -235,6 +247,7 @@ export function connector({call,esc,action,tag,card,heading,results,notify,load,
       ${action('Copy ingestion key','copy')}</div>
       <div class="two"><label>2. Framework<select id="framework"><option value="fastapi">FastAPI</option><option value="express">Express</option></select></label>
       <label>Response to monitor<select id="route">${routes.map(([m,p,s],i)=>`<option value="${i}">${esc(m+' '+p+' · '+s)}</option>`).join('')}</select></label></div>
+      <label>Approved request field (optional JSON pointer)<input id="requestPointer" placeholder="/carrier" maxlength="512"></label>
       <label>Approved response field (optional JSON pointer)<input id="pointer" placeholder="/delivery/estimated_date" maxlength="512"></label>
       <p>Adapt the example to your existing app and authentication. Use a stable opaque account identifier from trusted server state. Only approve non-sensitive paths. The collector sends metadata and field presence.</p>
       <pre id="snippet"></pre>${action('Copy example','live:snippet')}
@@ -247,14 +260,17 @@ export function connector({call,esc,action,tag,card,heading,results,notify,load,
     const match=report.findings.map(f=>f.change).find(c=>route && c.method===route[0] && c.path_template===route[1] &&
       c.status_code===route[2] && c.schema_location==='response' && c.field_path && c.change_type!=='property_added');
     $('pointer').value=match?.field_path||'';
+    const input=report.findings.map(f=>f.change).find(c=>route && c.method===route[0] && c.path_template===route[1] &&
+      c.schema_location==='request' && c.media_type==='application/json' && c.field_path && c.breaking);
+    $('requestPointer').value=input?.field_path||'';
     updateCode();
   }
   function updateCode(){
     const route=routes[Number($('route').value)];
-    const field=$('pointer').value.trim();
+    const field=$('pointer').value.trim(), input=$('requestPointer').value.trim();
     $('snippet').textContent=!route?'Rerun with a contract that declares an explicit 2xx status to select a route.':
-      field && (!field.startsWith('/') || /~(?![01])/.test(field))?'Use a JSON pointer beginning with /.':
-      snippet($('framework').value,route,field);
+      [field,input].some(p=>p && (!p.startsWith('/') || /~(?![01])/.test(p)))?'Use a JSON pointer beginning with /.':
+      snippet($('framework').value,route,field,input);
   }
   async function render() {
     if (environment==='sandbox') return heading('Connect a live API','Keep production evidence separate from sample traffic.')+
@@ -268,6 +284,7 @@ export function connector({call,esc,action,tag,card,heading,results,notify,load,
     if(report?.report_id!==saved.report_id) report=await call(reportPath(saved.report_id),'report');
     const counts=await call(service+'/coverage?environment=production','report').catch(()=>null);
     const r=report;
+    if(!routes.length && r.operations) routes=r.operations.map(([m,p,s])=>[m,p,String(s)]);
     if(!routes.length) routes=r.findings.map(f=>f.change).filter(c=>/^2\d\d$/.test(c.status_code)).map(c=>[c.method,c.path_template,c.status_code]);
     const link=gitLink(saved);
     return heading('API impact report',`<a href="${esc(link)}" target="_blank" rel="noreferrer">${esc(saved.repository)} ${saved.pull?'#'+saved.pull:'· default branch'} ↗</a> · ${esc(saved.spec_path)} at <code>${esc(r.candidate_git_sha.slice(0,12))}</code>`)+
@@ -283,7 +300,7 @@ export function connector({call,esc,action,tag,card,heading,results,notify,load,
       (!app.config&&saved.pull?card('Share on GitHub',`<div class="pad connect"><details><summary>Preview comment for PR #${saved.pull}</summary>
         <p>Posts aggregate counts under your GitHub identity. Anyone with access to the PR can read them.</p>
         <label class="test-label"><input id="testTraffic" type="checkbox">Label as a test with controlled traffic</label>
-        <pre id="preview">${esc(summary(r))}</pre>${tokenInput('writeToken')}<p class="small">${token?'Leave empty to use this tab’s token. ':''}Requires Pull requests write access.</p>
+        <pre id="preview">${esc(preview(r))}</pre>${tokenInput('writeToken')}<p class="small">${token?'Leave empty to use this tab’s token. ':''}Requires Pull requests write access.</p>
         <div id="publish">${posted?`<a target="_blank" rel="noreferrer" href="${esc(link)}#issuecomment-${esc(posted)}">View comment ↗</a>`:primary('publish','Post comment to PR #'+saved.pull)}</div></details></div>`):'')+
       `<div class="row connect"><p>Disconnect removes these settings and disables automatic comments. Saved reports and ingestion keys remain active.</p>${action('Disconnect','live:remove')}${token?action('Forget token','live:forget'):''}</div>`;
   }
@@ -300,13 +317,14 @@ export function connector({call,esc,action,tag,card,heading,results,notify,load,
       const {sha,candidate}=await github(config,access).read();
       $('busy').textContent='Analyzing change and saving snapshot…';
       const result=await call(reportPath(),'report',{baseline,candidate,candidate_git_sha:sha,field_level:true,environment:'production'});
+      business=await call(tenant+'/business-impact/reports','admin',{service_id:serviceId,technical_report_id:result.report_id});
       saved=await call(configPath(),'admin',{...config,report_id:result.report_id},'PUT');
       token=access;
       file=upload;
       routes=operations(baseline);
-      const first=result.findings.find(f=>f.change.field_path && f.change.schema_location==='response')?.change;
+      const first=result.findings.find(f=>f.change.field_path && f.change.breaking)?.change;
       if(first) {
-        const index=routes.findIndex(([m,p,s])=>m===first.method && p===first.path_template && s===first.status_code);
+        const index=routes.findIndex(([m,p,s])=>m===first.method && p===first.path_template && (!first.status_code||s===first.status_code));
         if(index>0) routes.unshift(...routes.splice(index,1));
       }
       report=result;
@@ -350,7 +368,7 @@ export function connector({call,esc,action,tag,card,heading,results,notify,load,
     if(cmd==='publish'){
       const access=$('writeToken').value.trim()||token;
       $('writeToken').value='';
-      posted=await github(saved,access).publish(report.candidate_git_sha,summary(report,$('testTraffic').checked));
+      posted=await github(saved,access).publish(report.candidate_git_sha,preview(report,$('testTraffic').checked));
       const link=document.createElement('a');
       link.href=gitLink(saved)+'#issuecomment-'+posted;
       link.rel='noreferrer';
@@ -369,8 +387,8 @@ export function connector({call,esc,action,tag,card,heading,results,notify,load,
   }
   function change(target) {
     if(target.id==='route') chooseRoute();
-    if(target.id==='pointer'||target.id==='framework') updateCode();
-    if(target.id==='testTraffic') $('preview').textContent=summary(report,target.checked);
+    if(['pointer','requestPointer','framework'].includes(target.id)) updateCode();
+    if(target.id==='testTraffic') $('preview').textContent=preview(report,target.checked);
     if(target.id==='finding') $('people').innerHTML='';
     if(target.id==='apiFile' && target.files.length) $('apiUrl').value='';
     if(target.id==='apiUrl' && target.value) $('apiFile').value='';

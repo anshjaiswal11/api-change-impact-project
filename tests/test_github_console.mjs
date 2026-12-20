@@ -5,6 +5,32 @@ import {readFile} from 'node:fs/promises';
 const moduleText=await readFile(new URL('../impact/console/github.js',import.meta.url),'utf8');
 const {source,github,parseContract}=await import('data:text/javascript;base64,'+Buffer.from(moduleText).toString('base64'));
 const sha='a'.repeat(40);
+const panel = await readFile(new URL('../impact/console/connect.js',import.meta.url),'utf8');
+const helpers = panel.slice(panel.indexOf('const count='),panel.indexOf('export function connector'));
+const {summary, snippet}=await import('data:text/javascript;base64,'+
+  Buffer.from("const location={origin:'https://console.example'},serviceId='orders';"+helpers).toString('base64'));
+
+test('manual review distinguishes request senders, recipients and incomplete analysis',()=>{
+  const request={change:{breaking:true,schema_location:'request'},coverage:{consumers_with_field_exposure:0,
+    consumers_with_confirmed_dependencies:0},field_evidence:{observed_in_request:1}};
+  const preview=summary({findings:[request,request],candidate_git_sha:sha,finding_count:2,analysis_status:'partial',
+    review_counts:{request_senders:1,response_recipients:0,confirmed_consumers:0,evidence_gaps:1},
+    analysis_gaps:['private-path'],observed_consumers_in_window:1,report_id:'review',analyzed_at:'today'});
+  assert.match(preview,/partial analysis/);
+  assert.match(preview,/Changes with request senders .* 2/);
+  assert.match(preview,/Distinct request senders .* 1 \/ 0 \/ 0/);
+  assert.ok(!preview.includes('private-path'));
+});
+
+test('both collector settings include only approved request and response pointers',()=>{
+  const route=['POST','/orders','201'];
+  const fast=snippet('fastapi',route,'/tracking_code','/carrier');
+  assert.ok(fast.includes('request_rules={("POST", "/orders"): ["/carrier"]}'));
+  assert.ok(fast.includes('rules={("POST", "/orders", 201): ["/tracking_code"]}'));
+  const express=snippet('express',route,'/tracking_code','/carrier');
+  assert.ok(express.includes('responseFields: ["/tracking_code"], requestFields: ["/carrier"]'));
+  assert.ok(!snippet('fastapi',route,'/tracking_code','').includes('request_rules'));
+});
 const spec={openapi:'3.1.0',paths:{}};
 const file={type:'file',encoding:'base64',content:Buffer.from(JSON.stringify(spec)).toString('base64')};
 

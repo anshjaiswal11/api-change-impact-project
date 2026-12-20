@@ -191,6 +191,27 @@ class ContractDiff:
                         raise InvalidSpec("oasdiff could not compare these documents. Check syntax and bundled references.")
                     output.seek(0)
                     content = output.read(8_000_001)
+                # The breaking command includes compatibility checks absent from the structured diff.
+                rules = []
+                if validate and baseline != candidate:
+                    with (root / "breaking.json").open("w+b") as output:
+                        result = subprocess.run(
+                            [*command, "breaking", *safe_flags, "baseline.json", "candidate.json"],
+                            cwd=root, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.DEVNULL,
+                            env=environment, timeout=max(0.001, deadline - monotonic()), check=False,
+                        )
+                        if result.returncode:
+                            raise DiffUnavailable("The compatibility check did not complete.")
+                        output.seek(0)
+                        raw = output.read(4_000_001)
+                        if len(raw) > 4_000_000:
+                            raise InvalidSpec("Compatibility output exceeds the supported size.")
+                        try:
+                            rules = json.loads(raw)
+                            if not isinstance(rules, list) or not all(isinstance(r, dict) and r.get("id") for r in rules):
+                                raise ValueError
+                        except (ValueError, RecursionError):
+                            raise DiffUnavailable("Unexpected compatibility output.") from None
             except (OSError, subprocess.TimeoutExpired):
                 raise DiffUnavailable("The OpenAPI comparison did not complete.") from None
 
@@ -200,6 +221,8 @@ class ContractDiff:
             diff = json.loads(content)
             if not isinstance(diff, dict):
                 raise ValueError("Expected a diff object.")
+            if rules:
+                diff["_breaking"] = rules
             return diff
         except (ValueError, RecursionError):
             raise DiffUnavailable("oasdiff returned an unexpected diff format.") from None

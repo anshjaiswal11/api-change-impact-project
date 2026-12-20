@@ -1,6 +1,7 @@
 from dataclasses import dataclass, replace
 from hashlib import sha256
 import json
+import re
 from typing import Iterator, Literal
 
 from .contract_diff import DiffUnavailable, InvalidSpec, _pointer_segment, resolve_pointer
@@ -85,6 +86,12 @@ def _schema_changes(schema: dict, location: Location) -> Iterator[NormalizedChan
         yield location.change("schema_added", "potentially_breaking" if request else "non_breaking", "Schema added.")
     if schema.get("schemaDeleted"):
         yield location.change("schema_removed", "non_breaking" if request else "potentially_breaking", "Schema removed.")
+    for key, kind, keyword in (("maxLength", "max_length_changed", "maxLength"), ("min", "minimum_changed", "minimum")):
+        if key in schema:
+            old, new = schema[key].get("from"), schema[key].get("to")
+            tighter = new is not None and (old is None or (new < old if key == "maxLength" else new > old))
+            yield location.change(kind, "potentially_breaking" if tighter == request else "non_breaking",
+                                  f"{keyword} changed.", metadata={"keyword": keyword, "before": old, "after": new})
     required = schema.get("required", {})
     required_added = set(required.get("added", ()))
     properties = schema.get("properties", {})
@@ -163,6 +170,19 @@ def _content_changes(content: dict, location: Location) -> Iterator[NormalizedCh
 
 def _operation_changes(operation: dict, where: Location, candidate: dict) -> Iterator[NormalizedChange]:
     request = replace(where, schema="request")
+    parameters = operation.get("parameters", {})
+    for place in ("query", "header"):
+        added = parameters.get("added", {}).get(place, [])
+        path_item = _dereference(candidate["paths"].get(where.path, {}), candidate)
+        declared = path_item.get("parameters", []) + path_item.get(where.method.lower(), {}).get("parameters", [])
+        required = {p["name"] for node in declared if (p := _dereference(node, candidate)).get("in") == place
+                    and p.get("required") is True and p["name"] in added}
+        for name, delta in parameters.get("modified", {}).get(place, {}).items():
+            if delta.get("required", {}).get("to") is True:
+                required.add(name)
+        for name in sorted(required):
+            yield request.child(name).change("parameter_required", "breaking", f"Required {place} parameter.",
+                                             discriminator=place, metadata={"in": place, "name": name})
     body = operation.get("requestBody", {})
     if body.get("deleted"):
         yield request.change("request_body_removed", "potentially_breaking", "Request body removed.")
@@ -221,13 +241,157 @@ def _changes(diff: dict, baseline: dict, candidate: dict) -> Iterator[Normalized
             yield from _operation_changes(operation, Location(method, path), candidate)
 
 
-def normalize(diff: dict, baseline: dict, candidate: dict) -> list[NormalizedChange]:
+def _matches(change: NormalizedChange, rule: dict) -> bool:
+    if (change.method, change.path_template) != (rule.get("operation"), rule.get("path")):
+        return False
+    code = rule["id"]
+    if code.startswith("api-path-removed") or code.startswith("api-operation-removed"):
+        return change.change_type in {"endpoint_removed", "method_removed"}
+    if not code.startswith(change.schema_location + "-") and not code.startswith("new-required-" + change.schema_location):
+        return False
+    words = re.findall(r"`([^`]+)`", rule.get("text", ""))
+    if change.change_type == "parameter_required":
+        return ("parameter" in code and "required" in code and
+                words[:2] == [change.metadata["in"], change.metadata["name"]])
+    if "parameter" in code or "header" in code:
+        return False
+    if change.status_code and change.status_code not in words:
+        return False
+    if change.field_path:
+        path = change.field_path[1:].replace("~1", "/").replace("~0", "~")
+        if path not in words:
+            return False
+    matches = {
+        "property_removed": ("property-removed", "property-deleted"),
+        "type_changed": ("type-changed", "type-updated"),
+        "required_changed": ("required", "optional"),
+        "nullable_changed": ("nullable",),
+        "enum_changed": ("enum",),
+        "max_length_changed": ("max-length",),
+        "minimum_changed": ("-min-",),
+        "response_status_removed": ("status-removed", "status-code-removed"),
+        "response_status_added": ("status-added", "status-code-added"),
+        "request_body_required_changed": ("body-became-required",),
+        "request_body_added": ("body-added",),
+        "request_body_removed": ("body-removed",),
+        "content_type_removed": ("media-type-removed", "content-type-removed"),
+    }
+    return any(term in code for term in matches.get(change.change_type, ()))
+
+
+def _merge_rules(changes: dict, diff: dict, links: dict, gaps: set[str]) -> None:
+    # Do not infer an operation, field or consumer from ambiguous free text.
+    indexed = list(changes.values())
+    if len(diff.get("_breaking", [])) > 1500:
+        raise InvalidSpec("Split this analysis into smaller documents with fewer compatibility rules.")
+    for rule in diff.get("_breaking", []):
+        method, path, code = rule.get("operation"), rule.get("path"), rule["id"]
+        if method not in _METHODS or not path:
+            links.setdefault("unscoped", set()).add(code)
+            gaps.add(f"Unscoped compatibility rule: {code}")
+            continue
+        hits = [c for c in indexed if _matches(c, rule)]
+        if len(hits) == 1:
+            change = hits[0]
+            if not change.breaking:
+                changes[change.change_id] = change.model_copy(update={"breaking": True, "severity": "potentially_breaking"})
+        else:
+            gaps.add(f"{method} {path} · compatibility rule requires review: {code}")
+            change = Location(method, path).change(
+                "compatibility_rule", "potentially_breaking", rule.get("text", code),
+                discriminator=code + ":" + (rule.get("fingerprint") or rule.get("text", "")),
+                metadata={"rule_id": code, "level": rule.get("level"), "fingerprint": rule.get("fingerprint")})
+            changes[change.change_id] = change
+        links.setdefault(change.change_id, set()).add(code)
+        if len(changes) > MAX_FINDINGS:
+            raise InvalidSpec("Split this analysis into smaller contracts.")
+
+
+def _gaps(raw: dict, candidate: dict) -> set[str]:
+    gaps = set()
+
+    def check(node, allowed, where):
+        for key in node.keys() - set(allowed):
+            if key == "XML" and _only_unchanged_xml({key: node[key]}):
+                continue
+            gaps.add(f"{where} · unsupported {key}")
+
+    def schema(node, where):
+        check(node, ("schemaAdded", "schemaDeleted", "properties", "required", "type", "nullable",
+                     "enum", "items", "maxLength", "min"), where)
+        for name, child in node.get("properties", {}).get("modified", {}).items():
+            schema(child, where + "/" + _pointer_segment(name))
+        if "items" in node:
+            schema(node["items"], where + "/*")
+
+    def content(node, where):
+        check(node, ("added", "deleted", "modified"), where)
+        for media, item in node.get("modified", {}).items():
+            check(item, ("schema",), where + " " + media)
+            schema(item.get("schema", {}), where + " " + media)
+
+    check(raw, ("paths", "_breaking", "info"), "Document")
+    check(raw.get("paths", {}), ("added", "deleted", "modified"), "Paths")
+    for path, delta in raw.get("paths", {}).get("modified", {}).items():
+        check(delta, ("operations",), path)
+        check(delta.get("operations", {}), ("added", "deleted", "modified"), path + " operations")
+        for method, op in delta.get("operations", {}).get("modified", {}).items():
+            where = f"{method} {path}"
+            check(op, ("requestBody", "responses", "parameters"), where)
+            params = op.get("parameters", {})
+            check(params, ("modified", "added"), where + " parameters")
+            for loc, fields in params.get("modified", {}).items():
+                for name, d in fields.items():
+                    if loc not in ("query", "header") or set(d) != {"required"} or d["required"].get("to") is not True:
+                        gaps.add(f"{where} · unsupported {loc} parameter {name}")
+            if params.get("added"):
+                required = {(c.metadata["in"], c.metadata["name"]) for c in
+                            _operation_changes({"parameters": params}, Location(method, path), candidate)}
+                for loc, fields in params["added"].items():
+                    for name in fields:
+                        if (loc, name) not in required:
+                            gaps.add(f"{where} · unsupported added {loc} parameter {name}")
+            body = op.get("requestBody", {})
+            check(body, ("added", "deleted", "required", "content"), where + " request")
+            content(body.get("content", {}), where + " request")
+            check(op.get("responses", {}), ("added", "deleted", "modified"), where + " responses")
+            for status, response in op.get("responses", {}).get("modified", {}).items():
+                check(response, ("content",), where + " response " + status)
+                content(response.get("content", {}), where + " response " + status)
+    return gaps
+
+
+def operations(document: dict) -> list:
+    routes = []
+    for path, item in document["paths"].items():
+        if not path.startswith("/") or len(path) > 512 or re.search(r"[\s?#]", path):
+            continue
+        for method in _path_methods(document, path):
+            for status in _dereference(item, document)[method.lower()].get("responses", {}):
+                if re.fullmatch("2[0-9]{2}", status):
+                    routes.append((method, path, int(status)))
+    return routes
+
+
+def normalize(diff: dict, baseline: dict, candidate: dict, *, rules=None, gaps=None) -> list[NormalizedChange]:
     changes: dict[str, NormalizedChange] = {}
     try:
         for change in _changes(diff, baseline, candidate):
             changes[change.change_id] = change
             if len(changes) > MAX_FINDINGS:
                 raise InvalidSpec(f"Split this analysis into documents with at most {MAX_FINDINGS} findings.")
+        links = {}
+        issues = _gaps(diff, candidate)
+        _merge_rules(changes, diff, links, issues)
+        if not changes and baseline != candidate and any(baseline.get(k) != candidate.get(k)
+                                                        for k in baseline.keys() | candidate.keys() if k != "info"):
+            issues.add("Documents differ beyond normalized coverage.")
+        if gaps is not None:
+            gaps.extend(sorted(issues)[:100])
+            if len(issues) > 100:
+                gaps.append(f"{len(issues) - 100} more coverage gaps. Split the analysis.")
+        if rules is not None:
+            rules.update({key: sorted(value) for key, value in links.items()})
     except InvalidSpec:
         raise
     except (AttributeError, KeyError, TypeError, ValueError, RecursionError):

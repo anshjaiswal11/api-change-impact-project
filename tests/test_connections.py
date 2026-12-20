@@ -14,6 +14,7 @@ def test_console_kit(backend):
     with ZipFile(BytesIO(kit.content)) as archive:
         assert set(archive.namelist()) == {
             "express/apiImpact.js", "collector/pyproject.toml", "collector/api_impact_collector/__init__.py",
+            "collector/api_impact_collector/shadow.py",
             "collector/api_impact_collector/models.py", "collector/api_impact_collector/collector.py",
         }
 

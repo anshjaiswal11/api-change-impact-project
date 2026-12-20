@@ -16,6 +16,7 @@ SOURCES = {
     "collector/pyproject.toml": "onboarding/collector-pyproject.toml",
     "collector/api_impact_collector/__init__.py": "impact/__init__.py",
     "collector/api_impact_collector/collector.py": "impact/collector.py",
+    "collector/api_impact_collector/shadow.py": "impact/shadow.py",
     "collector/api_impact_collector/models.py": "impact/models.py",
 }
 

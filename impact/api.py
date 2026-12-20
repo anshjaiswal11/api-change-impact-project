@@ -121,6 +121,7 @@ def _service_tokens(variable: str, operator_token: str) -> dict[str, bytes]:
 def create_app(
     *, db_path: Path | None = None, oasdiff_path: str | None = None, api_token: str | None = None,
     database_url: str | None = None, runtime_adapters: dict[str, dict[str, RuntimeAdapter]] | None = None,
+    partner_destinations: dict | None = None,
 ) -> FastAPI:
     token = api_token if api_token is not None else os.environ.get("API_IMPACT_TOKEN", "")
     if not _valid_token(token):
@@ -152,8 +153,8 @@ def create_app(
         yield
 
     app = FastAPI(
-        title="API Change Impact",
-        version="0.8.0",
+        title="SpecFerry · API Change Impact",
+        version="0.9.0",
         description="Join OpenAPI changes with service-scoped request, response, and dependency evidence.",
         lifespan=lifespan,
     )
@@ -428,6 +429,6 @@ def create_app(
         return {"deleted": deleted, "retained_since": cutoff}
 
     add_workspace_routes(app, store, operator_digest)
-    add_business_routes(app, store, bearer, require_operator, environment_digests, contract_diff, runtime_adapters)
+    add_business_routes(app, store, bearer, require_operator, environment_digests, contract_diff, authorize_ingestion, runtime_adapters, partner_destinations)
     add_service_lifecycle_preview(app, store, contract_diff, authorize_report)
     return app
