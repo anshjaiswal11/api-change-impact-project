@@ -1,4 +1,6 @@
-# Get started with Impact
+# Get started with SpecFerry
+
+[Staging](https://api-change-impact-staging.vercel.app/) opens with a read-only sample. Select **Create workspace** or **Sign in** to continue. In the new navigation, **Integrations** opens the connection setup, **Settings** manages the workspace, and **Release reviews** contains saved analyses. See the [dashboard guide](specferry.md#using-the-dashboard). The production console below can run an earlier version.
 
 The [console](https://api-impact-console.vercel.app/) and [FastAPI reference](https://api-impact-console.vercel.app/docs) share the same origin. The Vercel project `api-impact-console` uses a dedicated Neon database. The existing staging and pilot projects are separate. Use one workspace per API. Only connect contracts and pseudonymous metadata that you have permission to process on the hosted pilot.
 

@@ -29,10 +29,18 @@ Open [the local API reference](http://127.0.0.1:8000/docs) for schemas and [the 
 ```powershell
 & $py check_release_impact.py --samples 50000
 & $py -m pytest -q
-node --test tests/test_express_collector.cjs tests/test_github_console.mjs
+node --test tests/test_express_collector.cjs tests/test_github_console.mjs tests/test_specferry_console.mjs
 ```
 
 For both drivers, supply `API_IMPACT_TEST_DATABASE_URL` pointing at an isolated disposable PostgreSQL database before running pytest. The fixture creates and drops its own random schemas. The benchmark times the local measurement function only, including parsing and in-process aggregation. It excludes networking, ASGI handling and storage. The suite also exercises ingestion and analysis of 10,000 events per driver.
+
+## Using the dashboard
+
+The public overview illustrates the interface with synthetic data calculated in the browser. It makes no writes. Select **Create workspace** to connect a real API, or enable sample data for a private sandbox. **Sign in** also accepts an existing workspace backup for this origin. A tab refresh clears credentials. Press Ctrl+K to find pages and previously loaded customers or endpoints.
+
+Use **Customers → Add customer → Link consumer** to associate the collector's opaque ID with an organization in the selected environment. **Traffic flow** groups observed requests by mapped account and endpoint, including a separate unmapped group. The dashboard returns the 100 busiest pairs and an omitted-request count. Each side of the diagram shows up to three nodes. Select a node to filter the opposite side and the route table. The trend chart covers two periods. The dashed divider separates the previous and current periods. Rate changes are in percentage points.
+
+Use **API contracts** to inspect two JSON documents as expandable trees, then select **Analyze impact**. Trees display at most 450 entries to depth 12 without fetching references. **Release reviews** opens persisted snapshots, validation, decisions, migration tasks and approved inbox publication. Publishing to the inbox and outbound delivery are separate actions. The API instructions below cover operator setup and additional automation.
 
 ## 1. Start with one change
 
@@ -127,4 +135,4 @@ On a signed merged PR event the app rechecks GitHub, compares the merged artifac
 
 Back up the database before rollout. Run `python -m impact.migrate` using `API_IMPACT_DATABASE_URL` for PostgreSQL. Revision 10 appends rule, count, review, assignment, credential, result, decision, workflow and completion tables and four GitHub job columns. Existing report IDs, credentials and contracts remain valid. Startup applies pending migrations under the existing lock. Older binaries reject unknown revisions, so use a coordinated rollout and restore a verified pre-upgrade backup for rollback.
 
-The technical analyzer caps synchronous work at 300 findings, 250,000 scanned evidence events and 25,000 consumer rows. Retained history can contribute to the scan. Runtime comparisons cap at 100,000 observations. A validation summary caps at 100,000 buckets and 2,500 consumers. The latest reviewed rule set per revision is used for a single route. Daily summaries are calculated on read. Completion records older than 30 days are pruned on subsequent ingestion. Existing business-report pruning skips reviews with task or decision history. Review counts, tests, audit history and partner assignments need an operator retention plan before larger rollouts. Local validation applies to FastAPI. Express supports request and response presence capture. Durable queues, automatic retries for partner notices, Express validation parity and visualization work are outside the first 30 days.
+The technical analyzer caps synchronous work at 300 findings, 250,000 scanned evidence events and 25,000 consumer rows. Retained history can contribute to the scan. Runtime comparisons cap at 100,000 observations. A validation summary caps at 100,000 buckets and 2,500 consumers. The latest reviewed rule set per revision is used for a single route. Daily summaries are calculated on read. Completion records older than 30 days are pruned on subsequent ingestion. Existing business-report pruning skips reviews with task or decision history. Review counts, tests, audit history and partner assignments need an operator retention plan before larger rollouts. Local validation applies to FastAPI. Express supports request and response presence capture. Durable queues, automatic retries for partner notices, and Express validation parity are outside the first 30 days.

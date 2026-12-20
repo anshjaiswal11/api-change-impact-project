@@ -3,17 +3,17 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Impact · API console</title>
+<title>SpecFerry · API intelligence</title>
 <link rel="stylesheet" href="/console/style.css">
 <script type="module" src="/console/app.js"></script>
 </head>
 <body>
-<template id="logo"><span class="logo"><svg width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#6b5cf6"/><path d="m6 19 5-7 5 7 5-7 5 7" stroke="#fff" stroke-width="3.1" stroke-linecap="round" stroke-linejoin="round"/></svg>Impact</span></template>
-<section id="welcome">
-<header><div class="brand"></div><a href="/docs" target="_blank" rel="noopener">API reference ↗</a></header>
+<template id="logo"><span class="logo"><svg width="33" height="33" viewBox="0 0 36 36" fill="none" aria-hidden="true"><path d="M2 22 21 2l-4 20Z" fill="#3164ff"/><path d="M20 22 24 7l10 15Z" fill="#69a5ff"/><path d="M1 25h34l-6 7H8Z" fill="#1748e7"/></svg>SpecFerry</span></template>
+<section id="welcome" hidden>
+<header><div class="brand"></div><button id="back">← Back to preview</button></header>
 <div class="welcome-main">
 <div class="access">
-<div class="kicker"><span class="dot"></span> API CHANGE INTELLIGENCE</div>
+<div class="kicker"><span class="dot"></span> SPECFERRY WORKSPACE</div>
 <h1 id="welcomeTitle">Create your workspace</h1>
 <p id="intro">Connect your API and GitHub repository to see which customers a change could affect.</p>
 <form id="auth" method="post" hidden>
@@ -30,26 +30,26 @@
 <p class="small" id="privacy">Use a password manager. You can also save a private workspace file after signing in.</p>
 <div id="loginError" role="alert"></div><div id="progress" role="status" hidden></div>
 </div>
-<div class="art" aria-hidden="true"><div class="art-top"><span class="dot"></span> Orders API <span>·</span> Sandbox preview</div>
-<svg viewBox="0 0 490 250" fill="none">
-<defs><linearGradient id="glow" x2="0" y2="1"><stop stop-color="#9c93ff" stop-opacity=".52"/><stop offset="1" stop-color="#7465ee" stop-opacity="0"/></linearGradient></defs>
-<path d="M0 53H490M0 108H490M0 163H490M0 218H490" stroke="#494965" stroke-dasharray="4 6"/>
-<path d="M0 194 26 185 51 192 77 164 103 179 128 177 154 184 180 163 206 172 232 161 258 178 284 169 310 98 336 113 362 41 388 76 414 60 440 102 466 88 490 123V250H0Z" fill="url(#glow)"/>
-<path d="M0 194 26 185 51 192 77 164 103 179 128 177 154 184 180 163 206 172 232 161 258 178 284 169 310 98 336 113 362 41 388 76 414 60 440 102 466 88 490 123" stroke="#ac9fff" stroke-width="3" stroke-linejoin="round"/>
-<path d="M284 20V235" stroke="#ffffff90" stroke-dasharray="5 5"/><circle cx="362" cy="41" r="6" fill="#fafaff" stroke="#9182ff" stroke-width="3"/>
-</svg><div class="art-row"><b>GET</b><code>/orders/{id}</code><span>Latency spike</span></div></div>
+<div class="art" aria-hidden="true"><div class="art-top">Orders API &nbsp; / &nbsp; Release review</div>
+<h1>Remove tracking_code</h1><p>GET /orders/{id}</p>
+<div class="example"><b>Atlas Supply</b><span class="tag red">Confirmed dependency</span></div>
+<div class="example"><b>Nova Retail</b><span class="tag amber">Field received</span></div>
+<div class="example"><b>Orbit Labs</b><span class="tag">Unknown</span></div><small>Example report · Sample data</small></div>
 </div></section>
 <div id="shell" hidden>
-<aside><div class="brand"></div><div class="service"><b id="workspaceName">Orders API</b><span id="workspaceMode">Sandbox · Synthetic data</span></div>
+<aside id="sidebar"><div class="brand"></div>
+<button id="switcher"><span id="spaceIcon"></span><span><b id="workspaceName">Orders API</b><small id="workspaceMode">Sample workspace</small></span><span id="chevrons"></span></button>
 <nav aria-label="Main"></nav>
-<footer><button id="download">Download workspace</button><a href="/docs" target="_blank" rel="noopener">API reference ↗</a><button id="logout">Disconnect</button></footer></aside>
+<footer><button id="download">Download workspace</button><a href="/docs" target="_blank" rel="noopener" id="docs">API reference ↗</a><button id="logout">Sign out</button></footer></aside>
 <main>
-<header><div class="crumb"><span class="dot"></span><span id="stamp">Connecting…</span></div><div class="controls">
-<select id="window" aria-label="Monitoring window"><option value="1m">Last minute</option><option value="5m" selected>Last 5 minutes</option><option value="15m">Last 15 minutes</option><option value="1h">Last hour</option><option value="24h">Last 24 hours</option><option value="7d">Last 7 days</option></select>
-<button id="refresh" title="Refresh" aria-label="Refresh"></button>
-<button id="run" class="primary">Run test</button></div></header>
+<header class="top"><div class="crumb"><button id="menu" aria-label="Toggle sidebar" aria-controls="sidebar"></button><span id="parent">Workspace</span><span class="slash">/</span><strong id="pageName">Overview</strong></div>
+<div class="controls"><button id="search" aria-label="Search console"></button><span id="stamp"></span><button id="signin">Sign in</button><button id="signup" class="primary">Create workspace</button><button id="run" class="primary">Run test</button></div></header>
 <div id="busy" hidden>Working…</div><div id="message" role="status" hidden></div>
+<div id="toolbar"><h1 id="pageTitle">API overview</h1><div class="controls">
+<label id="period"><span id="clock"></span><select id="window" aria-label="Monitoring window"><option value="1m">Last minute</option><option value="5m" selected>Last 5 minutes</option><option value="15m">Last 15 minutes</option><option value="1h">Last hour</option><option value="24h">Last 24 hours</option><option value="7d">Last 7 days</option></select></label>
+<button id="refresh" title="Refresh" aria-label="Refresh"></button><button id="analyze" class="primary">Analyze change</button></div></div>
 <section id="view"></section>
 </main></div>
 <dialog id="modal"><form id="form"><header><h2 id="title"></h2><button type="button" id="close" aria-label="Close">×</button></header><div id="fields"></div><p id="formError" role="alert"></p><button class="primary" id="submit">Continue</button></form></dialog>
+<dialog id="finder"><header><h2>Search workspace</h2><button id="hideSearch" aria-label="Close search">×</button></header><input type="search" id="query" placeholder="Find a page, customer or endpoint" aria-label="Search pages, customers and endpoints"><div id="matches"></div></dialog>
 </body></html>

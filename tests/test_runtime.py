@@ -85,7 +85,7 @@ def test_console_assets_and_timeline(api):
     index = api.get("/")
     assert index.status_code == 200 and "workspace" in index.text
     assert "frame-ancestors 'none'" in index.headers["content-security-policy"]
-    for asset in ("app.js", "style.css", "sandbox.js"):
+    for asset in ("app.js", "style.css", "sandbox.js", "visuals.js", "preview.js", "reviews.js"):
         page = api.get("/console/" + asset)
         assert page.status_code == 200
         assert ADMIN not in page.text and INGEST not in page.text
@@ -95,6 +95,11 @@ def test_console_assets_and_timeline(api):
     assert send(api, [event(90), event(20, status_code=503, duration_ms=1050),
                       event(10, environment="other")]).is_success
     dashboard = call(api, "/dashboard", token=READER, window="1m")
+    assert dashboard["flow"]["omitted_requests"] == 0
+    link, = dashboard["flow"]["links"]
+    assert link["requests"] == link["failed"] == 1
+    assert link["endpoint"] == "GET /orders/{id}"
+    assert "consumer_a" not in str(link)
     points = dashboard["timeline"]
     assert len(points) == 20
     assert sum(p["requests"] for p in points[:10]) == 1

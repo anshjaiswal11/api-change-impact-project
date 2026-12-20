@@ -1,8 +1,25 @@
+import {grouped,stats,flow,plot} from './visuals.js';
+import {sampleNames,example,examples} from './preview.js';
+import {reviews,tree} from './reviews.js';
 import {connector} from './connect.js';
 import {environment, selectEnvironment, tenant, service, serviceId, runtime, scope, simulate, spec, configure} from './sandbox.js';
 
 const $ = id => document.getElementById(id);
 const paths = {
+  Traffic:'M4 5h5v5H4z M15 14h5v5h-5z M9 7h6a3 3 0 0 1 3 3v4 M6 10v4a3 3 0 0 0 3 3h6',
+  Layers:'M12 2 2 7l10 5 10-5z M2 12l10 5 10-5 M2 17l10 5 10-5',
+  Package:'M3 7l9-5 9 5v10l-9 5-9-5z M3 7l9 5 9-5 M12 12v10 M7 5l9 5',
+  Chevrons:'m8 9 4-4 4 4m-8 6 4 4 4-4',
+  Panel:'M4 3h16a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1 M9 3v18',
+  Book:'M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5q-6-2-10 1v14',
+  Search:'M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0 M16 16l5 5',
+  Plus:'M12 5v14 M5 12h14',
+  Arrow:'m9 6 6 6-6 6',
+  Expand:'M14 4h6v6 M20 4l-7 7 M10 20H4v-6 M4 20l7-7',
+  Calendar:'M4 5h16q1 0 1 1v14q0 1-1 1H4q-1 0-1-1V6q0-1 1-1 M3 10h18M8 3v4m8-4v4',
+  Pull:'M7 5a2 2 0 1 1-4 0 2 2 0 0 1 4 0 M5 7v10 M7 19a2 2 0 1 1-4 0 2 2 0 0 1 4 0 M21 19a2 2 0 1 1-4 0 2 2 0 0 1 4 0 M19 17V9q0-4-4-4h-4m3-3-3 3 3 3',
+  Exit:'M10 4H4v16h6 M9 12h12m-5-5 5 5-5 5',
+  Download:'M4 16v4h16v-4M12 3v12m-5-5 5 5 5-5',
   Connect:'M9 14L15 8 M10 6l2-2a5 5 0 0 1 7 7l-2 2 M14 18l-2 2a5 5 0 0 1-7-7l2-2',
   Workspace:'M12 3v4 M12 17v4 M3 12h4 M17 12h4 M6 6l2 2 M16 16l2 2 M6 18l2-2 M16 8l2-2 M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0',
   Overview:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
@@ -14,7 +31,7 @@ const paths = {
   Refresh:'M20 5v6h-6 M4 19v-6h6 M20 11a8 8 0 0 0-15-3 M4 13a8 8 0 0 0 15 3',
   Upload:'M4 15v5h16v-5 M12 15V3 M6 9l6-6 6 6',
   Play:'M6 4l13 8-13 8z',
-  Rate:'M4 12l5 5L20 6', Volume:'M2 12h4l3-8 5 16 3-8h5',
+  Rate:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M8 12l3 3 5-6', Volume:'M2 12h4l3-8 5 16 3-8h5',
   Time:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M12 7v5l3 2'
 };
 const icon = name => `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${paths[name]}"/></svg>`;
@@ -22,8 +39,10 @@ document.querySelectorAll('.brand').forEach(el=>el.append($('logo').content.clon
 $('run').insertAdjacentHTML('afterbegin', icon('Play'));
 $('refresh').innerHTML=icon('Refresh');
 const nav = document.querySelector('nav');
-const pages = ['Overview','Connect','Customers','Incidents','Alerts','Contracts','History','Workspace'];
-nav.innerHTML=pages.map(name=>`<button data-page="${name}">${icon(name)}${name}</button>`).join('');
+const labels={Traffic:'Traffic flow',History:'Release reviews',Workspace:'Settings',Connect:'Integrations',Contracts:'API contracts'};
+const groups={Overview:'Workspace',Contracts:'Change impact',Incidents:'Monitoring',Connect:'Manage'};
+const pages=['Overview','Traffic','Customers','Contracts','History','Incidents','Alerts','Connect','Workspace'];
+nav.innerHTML=pages.map(name=>(groups[name]?`<h3>${groups[name]}</h3>`:'')+`<button data-page="${name}">${icon(name)}${labels[name]||name}</button>`).join('');
 const esc = value => String(value ?? '—').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const pct = value => value == null ? '—' : (value*100).toFixed(1)+'%';
 const ms = value => value == null ? '—' : Math.round(value)+' ms';
@@ -39,13 +58,13 @@ const card = (name,body,side='') => `<article class="card"><header><h2>${esc(nam
 const table = (columns,rows,empty='No records yet.') => rows.length ?
   `<div class="overflow"><table><thead><tr>${columns.map(c=>`<th>${c}</th>`).join('')}</tr></thead><tbody>${rows.map(row=>`<tr>${row.map((item,i)=>`<td class="${i===0?'wrap':''}">${item}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` :
   `<div class="empty">${empty}</div>`;
-const stat = (name,value,detail,ico) => `<div class="stat"><div class="row">${name}${icon(ico)}</div><b>${value}</b><span class="small">${detail}</span></div>`;
-let keys, dashboard, current='Overview', loading=false, graph='p95_ms', report, draft, submit, names={};
+let keys, dashboard, current='Overview', loading=false, graph='requests', report, draft, submit, names={};
 const view=$('view');
 const live=connector({call,esc,action,tag,card,heading,results,notify,load,table});
 function mode(value) {
   selectEnvironment(value);
-  report=draft=null;
+  report=draft=dashboard=focus=null;
+  recent=[];
   $('workspaceMode').textContent=value==='production'?'Live API · Production':keys.demo===false?'Sandbox · Test API':'Sandbox · Synthetic data';
   $('run').innerHTML=value==='production'?'API & GitHub':keys.demo===false?'Connect test API':icon('Play')+'Run test';
 }
@@ -81,7 +100,7 @@ async function work(fn) {
   try { await fn(); }
   catch(e) {
     if ($('modal').open) $('formError').textContent=e.message;
-    else if (!keys || $('shell').hidden) $('loginError').textContent=e.message;
+    else if ($('shell').hidden) $('loginError').textContent=e.message;
     else {notify(e.message,true);$('message').scrollIntoView({block:'nearest'});}
   } finally {
     loading=false;
@@ -101,8 +120,8 @@ async function connect(data,creating=false) {
     ...(!legacy?{tenant_id:data.tenant_id,service_id:data.service_id,demo:data.demo}:{})};
   let message='';
   try {
-    const customers=await call(tenant+'/customers');
-    names=Object.fromEntries(customers.customers.map(row=>[row.customer_id,row.organization_name]));
+    names=Object.create(null);
+    await accountPage();
     if (creating && keys.demo) {
       $('progress').textContent='Loading example traffic and checking customer impact…';
       try {
@@ -112,11 +131,19 @@ async function connect(data,creating=false) {
     }
     $('workspaceName').textContent=legacy?'Orders API':keys.workspace;
     nav.querySelector('[data-page="Connect"]').hidden=legacy;
+    preview=false;
+    $('window').value='5m';
     const saved=!legacy && await live.restore();
     mode(saved || keys.demo===false?'production':'sandbox');
-    $('logout').textContent=legacy?'Disconnect':'Sign out';
-    await load(environment==='production'?'Connect':'Overview');
-  } catch(e) {keys=null; throw e;}
+    $('logout').innerHTML=icon('Exit')+(legacy?'Disconnect':'Sign out');
+    if(pending){
+      draft=pending;
+      pending=null;
+      await load('Contracts');
+      message='Review your drafts and select Analyze impact to save your report.';
+    }else await load(environment==='production'?'Connect':'Overview');
+  } catch(e) {keys=null; await startPreview(); auth(signingIn); throw e;}
+  document.body.classList.remove('preview');
   $('auth').reset();
   $('shell').hidden=false;
   $('welcome').hidden=true;
@@ -126,10 +153,9 @@ async function connect(data,creating=false) {
     try {
       const release=await call(tenant+'/release-reviews/'+match[1]);
       const b=release.business;
-      const r=await call(service+'/impact-reports/'+b.technical_report.report_id,'report');
       mode(b.environment);
       await load('History');
-      showDetail(results(r,b)+card('Release review',json('Validation, predictions and decisions',release)));
+      await review.open(match[1]);
     } catch {notify('This private report is unavailable in the current workspace.',true);}
   } else window.scrollTo(0,0);
 }
@@ -147,7 +173,7 @@ function toggleLogin(login) {
   $('password').autocomplete=login?'current-password':'new-password';
   $('demoChoice').hidden=login;
   $('enter').textContent=login?'Sign in →':'Create workspace →';
-  $('question').textContent=login?'New to Impact?':'Already have a workspace?';
+  $('question').textContent=login?'New to SpecFerry?':'Already have a workspace?';
   $('swap').textContent=login?'Create workspace':'Sign in';
   $('loginError').textContent='';
   $('handle').focus();
@@ -209,12 +235,12 @@ async function initAccess(){
   $('intro').textContent='Choose a private workspace file for this site.';
   $('privacy').textContent='Your keys stay in this tab’s memory until you disconnect or refresh.';
 }
-initAccess();
+const access=initAccess();
 $('pick').innerHTML=icon('Upload')+'Open a workspace file';
 $('pick').disabled=$('credentials').disabled=false;
 $('pick').onclick=()=>$('credentials').click();
 $('credentials').onchange=e=>{openFile(e.target.files[0]);e.target.value='';};
-if ($('credentials').files.length) openFile($('credentials').files[0]);
+
 $('drop').ondragover=e=>{e.preventDefault();$('drop').classList.add('over');};
 $('drop').ondragleave=()=>$('drop').classList.remove('over');
 $('drop').ondrop=e=>{e.preventDefault();$('drop').classList.remove('over');openFile(e.dataTransfer.files[0]);};
@@ -231,60 +257,140 @@ if (window.opener && location.hash==='#connect') {
   source.postMessage('impact-ready','*');
 }
 
-function chart() {
-  const data=dashboard.timeline, values=data.map(d=>d[graph]);
-  const peak=Math.max(...values.map(v=>v||0));
-  const max=graph==='rate_5xx'?Math.min(1,Math.max(.01,peak*1.15)):Math.max(4,peak*1.15);
-  const format=graph==='p95_ms'?ms:graph==='rate_5xx'?pct:num;
-  const x=i=>55+i*26, y=v=>174-v/max*155;
-  let svg='<defs><linearGradient id="wash" x2="0" y2="1"><stop stop-color="#7864f7" stop-opacity=".26"/><stop offset="1" stop-color="#7864f7" stop-opacity=".01"/></linearGradient></defs>';
-  for (let i=0;i<5;i++) {
-    const val=max*i/4;
-    svg+=`<path d="M50 ${y(val)}H560" stroke="#e6e9f1" stroke-dasharray="3 4"/><text x="44" y="${y(val)+4}" text-anchor="end">${esc(format(graph==='rate_5xx'?val:Math.round(val)))}</text>`;
-  }
-  svg+='<path d="M302 10V175" stroke="#bab4dd" stroke-dasharray="4 4"/>';
-  const minutes={'1m':1,'5m':5,'15m':15,'1h':60,'24h':1440,'7d':10080}[$('window').value];
-  const ago=m=>m===0?'Now':m>=1440?(m/1440)+'d ago':m>=60?(m/60)+'h ago':m+'m ago';
-  for (const j of [0,5,10,15,20]) svg+=`<text x="${55+j*24.7}" y="198" text-anchor="middle">${ago((20-j)*minutes/10)}</text>`;
-  values.forEach((v,i)=>{
-    if (v==null || !data[i].requests) return;
-    const color=i<10?'#aca6df':'#6551e5';
-    if(i && values[i-1]!=null && data[i-1].requests) svg+=`<path d="M${x(i-1)} 174V${y(values[i-1])}L${x(i)} ${y(v)}V174Z" fill="url(#wash)"/><path d="M${x(i-1)} ${y(values[i-1])}L${x(i)} ${y(v)}" stroke="${color}" stroke-width="2.5"/>`;
-    svg+=`<circle cx="${x(i)}" cy="${y(v)}" r="3" fill="${color}"><title>${time(data[i].start)} · ${format(v)} · ${data[i].requests} requests</title></circle>`;
-  });
-  return `<svg class="graph" viewBox="0 0 580 216" fill="#717b94" font-size="11" role="img" aria-label="Previous and current windows">${svg}</svg><div class="legend"><span><i></i>Previous window</span><span><i></i>Selected window</span></div>`;
+let pending,accounts;
+let preview=true,focus=null,recent=[],previewTime=Date.now();
+const review=reviews({call,esc,action,tag,table,card,results,json,time,showDetail,promptForm,notify});
+const title=()=>preview||environment==='sandbox'&&keys.demo!==false?'Orders API':keys.workspace;
+function startPreview(){
+  preview=true;
+  keys=null;
+  draft=report=pending=focus=null;
+  names={...sampleNames};
+  $('window').value='24h';
+  $('workspaceName').textContent='Orders API';
+  $('workspaceMode').textContent='Sample workspace';
+  $('welcome').hidden=true;
+  $('shell').hidden=false;
+  document.body.classList.add('preview');
+  return load('Overview');
 }
-function overview() {
-  const d=dashboard, {observed:o,baseline:b,health:h}=d.service.items[0], budget=d.error_budget;
-  const stats=stat('Requests',num(o.requests),num(b.requests)+' previously','Volume')+
-    stat('Success rate',pct(o.success_rate),num(o.successful)+' successful','Rate')+
-    stat('P95 latency',ms(o.p95_ms),ms(o.p99_ms)+' at P99','Time')+
-    stat('Failures',num(o.failed),o.errors_5xx+' server errors','Incidents');
-  const gauge=`<div class="pad">
-    <svg class="gauge" viewBox="0 0 190 116"><path d="M15 96a80 80 0 0 1 160 0" stroke="#edeff6" stroke-width="15" fill="none" stroke-linecap="round"/>
-    ${h.score>0?`<path d="M15 96a80 80 0 0 1 160 0" stroke="${h.status==='healthy'?'#16af8b':'#f2a737'}" stroke-width="15" fill="none" stroke-linecap="round" pathLength="100" stroke-dasharray="${h.score} 100"/>`:''}
-    <text x="95" y="83" text-anchor="middle">${h.score??'—'}</text><text class="unit" x="95" y="105" text-anchor="middle">OUT OF 100</text></svg>
-    <div class="row"><span>Open incidents</span><b>${h.active_incidents}</b></div>
-    <div class="row"><span>Mapped requests</span><b>${o.coverage.mapped} / ${o.requests}</b></div>
-    <div class="row"><span>Budget used · ${budget.objectives.window}</span><b>${pct(budget.consumed_fraction)}</b></div></div>`;
-  const rows=d.endpoint.items.map(({subject,observed:m,health})=>[
+function auth(login=false){
+  $('shell').hidden=true;
+  $('welcome').hidden=false;
+  if(!$('auth').hidden) toggleLogin(login);
+  window.scrollTo(0,0);
+}
+$('signin').onclick=()=>auth(true);
+$('signup').onclick=()=>auth(false);
+$('back').onclick=()=>{pending=null; $('password').value=''; $('welcome').hidden=true; $('shell').hidden=false; };
+$('switcher').onclick=()=>preview?auth(false):work(()=>load('Workspace'));
+$('menu').onclick=()=>document.body.classList.toggle('toggled');
+$('analyze').onclick=()=>work(()=>load('Contracts'));
+$('analyze').insertAdjacentHTML('afterbegin',icon('Plus'));
+$('spaceIcon').innerHTML=icon('Package');
+$('chevrons').innerHTML=icon('Chevrons');
+$('clock').innerHTML=icon('Calendar');
+$('menu').innerHTML=icon('Panel');
+$('docs').insertAdjacentHTML('afterbegin',icon('Book'));
+$('download').insertAdjacentHTML('afterbegin',icon('Download'));
+$('logout').insertAdjacentHTML('afterbegin',icon('Exit'));
+$('search').innerHTML=icon('Search')+'<span>Search</span><kbd>Ctrl K</kbd>';
+function find(){
+  const query=$('query').value.trim().toLowerCase();
+  const entries=pages.filter(p=>!nav.querySelector('[data-page="'+p+'"]').hidden).map(p=>[labels[p]||p,'page',p]);
+  for(const [i,k] of ['customer','endpoint'].entries()){
+    grouped(dashboard?.flow?.links||[],k).forEach(({id},j)=>entries.push([id==null?'Unmapped':i?id:names[id]||id,'focus',i+'-'+j]));
+  }
+  $('matches').innerHTML=entries.filter(([label])=>label.toLowerCase().includes(query)).slice(0,25)
+    .map(([label,cmd,id])=>action(label,cmd,id)).join('')||'<p>No matching results.</p>';
+}
+$('search').onclick=()=>{$('query').value='';find();$('finder').showModal();$('query').focus();};
+$('query').oninput=find;
+$('hideSearch').onclick=()=>$('finder').close();
+$('matches').onclick=e=>{
+  const data=e.target.closest('button')?.dataset;
+  if(!data)return;
+  $('finder').close();
+  work(()=>command(data.cmd,data.id));
+};
+document.addEventListener('keydown',e=>{
+  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'&&!$('shell').hidden&&!document.querySelector('dialog[open]')){
+    e.preventDefault();$('search').click();
+  }
+  if(e.key==='Enter'&&e.target===$('query')){$('matches').querySelector('button')?.click();}
+});
+function chart(){return plot(dashboard.timeline,graph);}
+function renderFlow(expanded){
+  return flow({dashboard,names,label:title(),esc,icon,expanded,focus,preview});
+}
+function trend(){
+  return card('Traffic trends','<div class="pad" id="plot">'+chart()+'</div>',
+    '<select id="metric" aria-label="Chart metric"><option value="requests">Requests</option><option value="p95_ms">P95 latency</option><option value="rate_5xx">5xx rate</option></select>');
+}
+function changeList(){
+  const list=preview?examples.map(([label,route,,,state],i)=>[label,route,state,'example',i]):
+    recent.map(r=>[r.baseline_version+' → '+r.candidate_version,time(r.analyzed_at),r.finding_count+' findings','snapshot',r.report_id]);
+  return card('Recent changes',list.length?list.slice(0,3).map(([label,route,state,cmd,id])=>
+    `<button class="change" data-cmd="${cmd}" data-id="${esc(id)}"><span class="pull">${icon('Pull')}</span><span><b>${esc(label)}</b><small>${esc(route)}</small></span>${tag(state,state==='Breaking'?'red':state==='Compatible'?'green':'')}${icon('Arrow')}</button>`).join(''):
+    `<div class="empty">No saved analyses yet.<p>${action('Compare specifications','page','Contracts')}</p></div>`,action('View all','page','History'));
+}
+function endpoints(){
+  const rows=dashboard.endpoint.items.map(({subject,observed:m,health})=>[
     tag(subject.split(' ')[0],'green')+`<code>${esc(subject.slice(subject.indexOf(' ')+1))}</code>`,num(m.requests),pct(m.error_rate),ms(m.p95_ms),ms(m.p99_ms),status(health.status)]);
-  return heading('Runtime overview',(environment==='production'?'Live API':keys.demo===false?'Test API':'Orders API')+' · Compare the selected window with the preceding period.')+
-    (!o.requests?(environment==='production'?`<div class="row card pad"><p>No runtime requests in this window.</p>${action('Check collector','live:open')}</div>`:keys.demo===false?`<div class="row card pad"><p>Waiting for your first test request.</p>${action('Connect API','test')}</div>`:
-      `<div class="row card pad"><p>No recent traffic. Add a synthetic baseline and a test release.</p>${action('Run a scenario','test')}</div>`):'')+
-    `<div class="stats">${stats}</div><div class="charts">${card('Request trend','<div class="pad" id="plot">'+chart()+'</div>',
-    '<select id="metric" aria-label="Chart metric"><option value="p95_ms">P95 latency</option><option value="requests">Requests</option><option value="rate_5xx">5xx rate</option></select>')}${card('Health score','<div class="health">'+gauge+'</div>',status(h.status))}</div>`+
-    card('Endpoints',table(['Operation','Requests','Error rate','P95','P99','Health'],rows,'Waiting for requests in this window.'),action('View customers','customers'))+
-    card('Measurement details',`<div class="pad"><p>${time(o.start)} – ${time(o.end)} · Minimum ${o.coverage.minimum_samples} samples. Health is a heuristic. Empty periods do not establish availability.</p>${json('Score contributions and objective', {health:h,budget})}</div>`);
+  return '<div id="endpoints">'+card('Endpoints',table(['Operation','Requests','Error rate','P95','P99','Health'],rows,'Waiting for requests in this window.'),action('View customers','customers'))+'</div>';
+}
+function overview(){
+  const {observed:o,health:h}=dashboard.service.items[0];
+  return stats(dashboard,icon)+renderFlow(false)+'<div class="charts">'+trend()+changeList()+'</div><div id="detail"></div>'+endpoints()+
+    card('Monitoring coverage',`<div class="pad"><p>${o.coverage.mapped.toLocaleString()} of ${num(o.requests)} requests mapped to customers. Scores use at least ${o.coverage.minimum_samples} samples. Missing data cannot establish availability.</p>${json('Health score and objectives',{health:h,budget:dashboard.error_budget})}</div>`,status(h.status));
+}
+function traffic(){
+  const links=dashboard.flow.links.filter(l=>!focus||l[['customer','endpoint'][focus.side]]===focus.id);
+  const rows=links.map(l=>[esc(l.customer==null?'Unmapped':names[l.customer]||l.customer),`<code>${esc(l.endpoint)}</code>`,num(l.requests),num(l.failed),pct(l.failed/l.requests)]);
+  return renderFlow(true)+card('Observed customer routes',table(['Customer','Endpoint','Requests','Failures','Error rate'],rows,'No matching observations.')+
+    '<p class="pad small">Select a customer or endpoint above to filter the observed pairs. Traffic shows route use. Field dependencies require separate evidence.</p>')+endpoints();
+}
+function sampleReport(index){
+  const [label,route,field,kind,state,count]=examples[index];
+  const ids=[...new Set(dashboard.flow.links.filter(l=>l.endpoint===route).map(l=>l.customer))];
+  return card(label,`<div class="pad"><code>${route}</code> · ${field} · ${kind}</div>`+
+    table(['Sample account','Evidence','Next step'],ids.map((id,i)=>[esc(names[id]),tag(count?(index?'Request observed':i?'Field received':'Confirmed dependency'):'No breaking change'),count?'Review client':'Review contract']))+
+    '<div class="pad">This illustrative snapshot uses sample data. Receiving a field alone does not establish dependency.</div>',tag(state,count?'red':'green'));
+}
+function samplePage(page){
+  if(page==='History')return heading('Release reviews','Explore example changes or sign in to view private reports.')+changeList()+'<div id="detail"></div>';
+  if(['Incidents','Alerts'].includes(page))return heading(page,'Sample workspace')+
+    card('Recent '+page.toLowerCase(),table(['Operation','Signal','Status',''],[['GET /orders/{id}','Elevated response time',tag('Resolved','green'),action('View traffic','flow')]]));
+  return heading(page==='Connect'?'Connect your API & GitHub':'Sample workspace','You are exploring a read-only example. Create a workspace to save your own reports.')+
+    card('Get started',`<div class="pad stack"><p>Use your OpenAPI document or a GitHub repository. Add a collector to see traffic by customer.</p><div class="controls">${action('Create workspace','join')}${action('Sign in','login')}</div></div>`);
+}
+function showTree(){
+  try {
+    const read=id=>tree(JSON.parse($(id).value),esc);
+    $('trees').innerHTML='<div class="two"><div><b>Baseline</b>'+read('baseline')+'</div><div><b>Candidate</b>'+read('candidate')+'</div></div>';
+  } catch {throw new Error('Check both OpenAPI JSON documents before inspecting their trees.');}
 }
 
+async function accountPage(cursor=''){
+  const data=await call(tenant+'/customers?limit=25'+(cursor?'&after='+encodeURIComponent(cursor):''));
+  for(const row of data.customers) names[row.customer_id]=row.organization_name;
+  accounts={...data,cursor};
+}
+function directory(){
+  const rows=accounts.customers.map(c=>[esc(c.organization_name),esc(c.customer_id),
+    action('View IDs','ids',c.customer_id),action('Link consumer','map',c.customer_id)]);
+  const more=accounts.next_after?action('Next','directory',accounts.next_after):'';
+  return card('Customer directory',table(['Account','ID','',''],rows,'Add an account, then link the same opaque ID your collector sends.')+
+    (accounts.cursor||more?'<div class="pad controls">'+(accounts.cursor?action('First page','directory'):'')+more+'</div>':'')+
+    '<div id="ids"></div>',action('Add customer','account'));
+}
 function customers() {
   const rows=dashboard.customer.items.map(({subject,observed:m,health,open_incident_ids})=>[
     esc(names[subject]||subject),num(m.requests),pct(m.success_rate),m.errors_5xx,ms(m.p95_ms),
     status(health.status),open_incident_ids.length,action('Inspect','customer',subject)]);
   return heading('Customers','Runtime diagnostics for mapped accounts in the selected window.')+
     card('Customer health',table(['Account','Requests','Success','5xx','P95','Health','Incidents',''],rows,'No mapped requests in this period. Run a test or extend the time window.'))+
-    '<div id="detail"></div>';
+    '<div id="detail"></div>'+(preview?'':'<div id="directory">'+directory()+'</div>');
 }
 async function incidents(){
   const list=await rt('/incidents');
@@ -323,12 +429,12 @@ function results(r,b) {
   return content;
 }
 function contracts() {
-  const prod=environment==='production';
+  const prod=!preview&&environment==='production';
   const editor=(id,label,candidate)=>`<label>${label}<textarea id="${id}" spellcheck="false">${esc(draft?.[id]??(prod?'':JSON.stringify(spec(candidate),null,2)))}</textarea></label>`;
-  return heading('Contract analysis',prod?'Paste two bundled OpenAPI JSON documents or open Connect to compare with GitHub.':'Edit the bundled OpenAPI JSON below. The example removes tracking_code from GET /orders/{id}.')+
+  return heading('Contract analysis',prod?'Paste two bundled OpenAPI JSON documents or open Integrations to compare with GitHub.':'Edit the bundled OpenAPI JSON below. The example removes tracking_code from GET /orders/{id}.')+
     card('Compare specifications',`<div class="pad"><div class="two">${editor('baseline','Baseline',false)}${editor('candidate','Candidate',true)}</div></div>
-    <div class="pad row"><p class="small">Saves technical and business reports. ${prod?'Uses production evidence.':'Use synthetic data only.'}</p><button class="primary" data-cmd="compare">Analyze impact</button></div>`,action(prod?'Clear':'Reset example','reset'))+
-    (report?results(...report):'');
+    <div class="pad row"><button data-cmd="tree">Explore schema trees</button><p class="small">${preview?'Sign in to run a comparison.':'Saves technical and business reports.'} ${prod?'Uses production evidence.':'Use synthetic data only.'}</p><button class="primary" data-cmd="compare">${preview?'Create workspace to analyze':'Analyze impact'}</button></div><div id="trees"></div>`,action(prod?'Clear':'Reset example','reset'))+
+    (report?results(...report)+card('Release review','<div class="pad">'+action('Open release review','review:jump',report[1].report_id)+'</div>'):'');
 }
 async function historyPage(){
   const [list,technical,life]=await Promise.all([call(tenant+'/business-impact/reports?'+scope),
@@ -374,25 +480,48 @@ collector = FastAPICollector(
     <div class="row">${action('Send one test event','ping')}<a href="/docs" target="_blank" rel="noopener">API reference ↗</a></div>
     <p class="small">Each click adds one test event. The health score requires at least 20 samples by default.</p></div>`);
   return heading(esc(keys.workspace),'Workspace settings')+
-    `<section id="setup">${keys.demo===false?connectCard:card('Explore the demo',`<div class="pad"><p>Use Run test for more traffic. Try Contracts to see how a field removal affects the three example accounts.</p>
+    `<section id="setup">${keys.demo===false?connectCard:card('Explore the demo',`<div class="pad"><p>Use Run test for more traffic. Try API contracts to see how a field removal affects the three example accounts.</p>
     <p>To connect a test API without sample data, sign out and create another workspace with sample data unchecked.</p></div>`)}</section>`+switcher+backup;
 }
-let draftReports=new Map();
+let draftReports=new Map(),keepDetail=false;
 async function load(page=current) {
-  if (['Overview','Customers','Incidents'].includes(page)) {
-    dashboard=await rt('/dashboard',undefined,undefined,'&window='+$('window').value);
+  const runtimePage=['Overview','Traffic','Customers','Incidents'].includes(page);
+  if(page==='Customers'&&!preview&&current!=='Customers')await accountPage();
+  if(runtimePage){
+    if(preview)dashboard=example($('window').value,previewTime);
+    else{
+      const [metrics,history]=await Promise.all([rt('/dashboard',undefined,undefined,'&window='+$('window').value),
+        page==='Overview'?call(service+'/impact-reports','report'):null]);
+      dashboard=metrics;
+      if(history)recent=history.reports.filter(r=>r.environment===environment);
+    }
   }
-  const render={Connect:live.render,Overview:overview,Customers:customers,Incidents:incidents,Alerts:alerts,Contracts:contracts,History:historyPage,Workspace:workspace};
-  const content=await render[page]();
+  if(focus&&(!['Overview','Traffic'].includes(page)||!dashboard?.flow.links.some(l=>l[['customer','endpoint'][focus.side]]===focus.id)))focus=null;
+  const render={Traffic:traffic,Connect:live.render,Overview:overview,Customers:customers,Incidents:incidents,Alerts:alerts,Contracts:contracts,History:historyPage,Workspace:workspace};
+  const content=preview&&!['Overview','Traffic','Customers','Contracts'].includes(page)?samplePage(page):await render[page]();
   current=page;
+  const toolbar=$('toolbar');
+  if(toolbar.firstElementChild!==$('pageTitle'))toolbar.firstElementChild.remove();
+  view.before(toolbar);
+  $('pageTitle').hidden=$('analyze').hidden=false;
   view.innerHTML=content;
-  if(page==='Connect') live.chooseRoute();
-  if ($('metric')) $('metric').value=graph;
-  $('window').hidden=!['Overview','Customers'].includes(page);
-  $('stamp').textContent='Updated '+new Date().toLocaleTimeString();
-  nav.querySelectorAll('button').forEach(b=>b.classList.toggle('on',b.dataset.page===current));
+  if(page==='Connect'&&!preview)live.chooseRoute();
+  if($('metric'))$('metric').value=graph;
+  $('period').hidden=!runtimePage;
+  $('toolbar').hidden=!['Overview','Traffic'].includes(page);
+  $('pageTitle').textContent=page==='Overview'?'API overview':'Traffic flow';
+  $('pageName').textContent=labels[page]||page;
+  $('stamp').textContent=preview?'Sample data':environment==='sandbox'?'Sandbox':'Production';
+  $('stamp').title=preview?'Illustrative data only':'Updated '+new Date().toLocaleTimeString();
+  $('parent').textContent=groups[pages.slice(0,pages.indexOf(page)+1).reverse().find(p=>groups[p])];
+  nav.querySelectorAll('button').forEach(b=>{b.classList.toggle('on',b.dataset.page===current);b.setAttribute('aria-current',b.dataset.page===current?'page':'false');});
+  if(!['Overview','Traffic'].includes(page)){
+    const head=view.querySelector('h1')?.parentElement;
+    if(head){head.parentElement.insertBefore($('toolbar'),head);$('toolbar').prepend(head);$('toolbar').hidden=false;$('pageTitle').hidden=true;$('analyze').hidden=true;}
+  }
 }
-function promptForm(title,fields,label,handler){
+function promptForm(title,fields,label,handler,preserve=false){
+  keepDetail=preserve;
   $('title').textContent=title;
   $('fields').innerHTML=fields;
   $('submit').textContent=label;
@@ -406,6 +535,7 @@ $('form').onsubmit=e=>{
   work(async()=>{
     const [page,text]=await submit(data);
     $('modal').close();
+    if(keepDetail)return;
     await load(page);
     notify(text);
     window.scrollTo(0,0);
@@ -427,6 +557,37 @@ function showDetail(content) {
   $('detail').scrollIntoView({block:'nearest'});
 }
 async function command(cmd,id){
+  if(cmd==='join'||cmd==='login')return auth(cmd==='login');
+  if(cmd==='example')return showDetail('<div id="example">'+sampleReport(Number(id))+'</div>');
+  if(cmd==='page'||cmd==='flow'||cmd==='home'){
+    await load(cmd==='page'?id:cmd==='home'?'Overview':'Traffic');window.scrollTo(0,0);return;
+  }
+  if(cmd==='endpoints')return $('endpoints').scrollIntoView({block:'nearest'});
+  if(cmd==='focus'||cmd==='unfocus'){
+    if(cmd==='focus'){
+      const [side,i]=id.split('-').map(Number);
+      const target=grouped(dashboard.flow.links,['customer','endpoint'][side])[i].id;
+      focus=focus?.side===side&&focus.id===target?null:{side,id:target};
+    }else focus=null;
+    if(current!=='Traffic'&&current!=='Overview')return load('Traffic');
+    if(current==='Traffic')view.innerHTML=traffic();
+    else view.querySelector('.flow').outerHTML=renderFlow(false);
+    return;
+  }
+  if(cmd==='tree')return showTree();
+  if(cmd==='snapshot'||cmd==='review:jump'){
+    await load('History');
+    return cmd==='snapshot'?command('report',id):review.open(id);
+  }
+  if(cmd.startsWith('review:'))return review.command(cmd.slice(7),id);
+  if(preview&&cmd==='compare'){
+    pending={baseline:$('baseline').value,candidate:$('candidate').value};
+    auth();
+    $('demo').checked=true;
+    $('demo').onchange();
+    return;
+  }
+
   if(cmd==='switch'){
     mode(environment==='production'?'sandbox':'production');
     return load(environment==='production'?'Connect':'Overview');
@@ -452,6 +613,29 @@ async function command(cmd,id){
   }
   if(cmd==='test') return keys.demo===false?load('Workspace'):test();
   if(cmd==='customers') { await load('Customers');window.scrollTo(0,0);return; }
+  if(!preview&&cmd==='directory'){
+    await accountPage(id);
+    $('directory').innerHTML=directory();return;
+  }
+  if(!preview&&cmd==='account')return promptForm('Add a customer',
+    '<label>Organization<input required name="organization_name"></label><label>Customer ID<input required name="customer_id" placeholder="atlas"></label><p>Use an opaque customer ID, never an API key or email address.</p>',
+    'Save customer',async data=>{
+      const account=await call(tenant+'/customers','admin',data);
+      names[account.customer_id]=account.organization_name;
+      await accountPage();
+      return ['Customers','Customer saved. Choose Link consumer to connect their traffic.'];
+    });
+  if(!preview&&cmd==='map')return promptForm('Link a consumer',
+    `<p>${esc(names[id])} · ${esc(environment)}</p><label>Consumer ID<input required name="consumer_id" placeholder="consumer_42"></label><p>Use the pseudonym from your collector. Do not paste keys or sensitive data.</p>`,
+    'Link consumer',async data=>{
+      await call(tenant+'/customers/'+encodeURIComponent(id)+'/consumers','admin',{...data,service_id:serviceId,environment});
+      return ['Customers','Consumer linked. Refresh the overview to check traffic.'];
+    });
+  if(!preview&&cmd==='ids'){
+    const data=await call(tenant+'/customers/'+encodeURIComponent(id)+'/consumers');
+    $('ids').innerHTML='<div class="pad"><b>'+esc(names[id])+'</b>'+table(['Consumer ID','Environment','Service'],data.mappings.map(m=>[esc(m.consumer_id),esc(m.environment),esc(m.service_id)]),'No consumers linked yet.')+(data.next_after?'Showing the first 25 IDs.':'')+'</div>';
+    $('ids').scrollIntoView({block:'nearest'});return;
+  }
   if(cmd==='customer') {
     const c=dashboard.customer.items.find(i=>i.subject===id), o=c.observed;
     showDetail(card(names[id]||id,`<div class="pad"><p>Last success: ${time(o.last_success_at)} · Last failure: ${time(o.last_failure_at)}</p>
@@ -495,28 +679,34 @@ async function command(cmd,id){
   if(cmd==='compare'){
     const parse=id=>{try{return JSON.parse($(id).value);}catch{throw new Error('Check the '+id+' JSON syntax.');}};
     const r=await call(service+'/impact-reports','report',{baseline:parse('baseline'),candidate:parse('candidate'),field_level:true,environment});
-    report=[r];
     const b=await call(tenant+'/business-impact/reports','admin',{service_id:serviceId,technical_report_id:r.report_id});
-    report.push(b);
+    report=[r,b];
     await load();
     view.querySelectorAll('article')[1].scrollIntoView();
     return;
   }
   if(cmd==='report'){
-    const r=await call(service+'/impact-reports/'+id,'report');
-    const b=draftReports.has(id)?await call(tenant+'/business-impact/reports/'+draftReports.get(id)):null;
-    showDetail(results(r,b));
+    if(draftReports.has(id))return review.open(draftReports.get(id));
+    showDetail(results(await call(service+'/impact-reports/'+id,'report')));
   }
 }
 $('run').onclick=test;
 $('window').onchange=$('refresh').onclick=()=>work(()=>load());
 nav.onclick=e=>{
   const page=e.target.closest('[data-page]')?.dataset.page;
-  if(page) work(async()=>{await load(page);window.scrollTo(0,0);});
+  if(page) work(async()=>{if(matchMedia('(max-width:850px)').matches)document.body.classList.remove('toggled');await load(page);window.scrollTo(0,0);});
 };
 view.onclick=e=>{
   const button=e.target.closest('[data-cmd]');
   if(button) work(()=>command(button.dataset.cmd,button.dataset.id));
 };
 view.onchange=e=>{if(current==='Connect')live.change(e.target);if(e.target.id==='metric'){graph=e.target.value;$('plot').innerHTML=chart();}};
-view.oninput=e=>{if(['pointer','requestPointer'].includes(e.target.id))live.updateCode();if($('baseline'))draft={baseline:$('baseline').value,candidate:$('candidate').value};};
+view.oninput=e=>{if(['pointer','requestPointer'].includes(e.target.id))live.updateCode();if($('trees'))$('trees').replaceChildren();if($('baseline'))draft={baseline:$('baseline').value,candidate:$('candidate').value};};
+
+if(location.hash==='#connect'||location.hash.startsWith('#review=')||location.hash==='#login'){
+  startPreview();
+  $('shell').hidden=true;
+  $('welcome').hidden=false;
+  access.then(()=>auth(true));
+}else startPreview();
+if ($('credentials').files.length) openFile($('credentials').files[0]);

@@ -1,0 +1,116 @@
+import {tenant,service,serviceId} from './sandbox.js';
+
+// Inspect the supplied JSON without resolving references, rendering HTML or fetching URLs.
+export function tree(root,esc){
+  let left=450;
+  function branch(name,node,depth){
+    if(--left<0||depth>12)return '<li>…</li>';
+    const key=`<code>${esc(name)}</code>`;
+    if(node===null||typeof node!=='object')return `<li>${key}<span>${esc(JSON.stringify(node).slice(0,150))}</span></li>`;
+    const children=[];
+    for(const k of Object.keys(node)){
+      children.push(branch(k,node[k],depth+1));
+      if(left<0)break;
+    }
+    return `<li><details ${depth<3?'open':''}><summary>${key}</summary><ul>${children.join('')}</ul></details></li>`;
+  }
+  return '<ul class="tree">'+branch('OpenAPI',root,0)+'</ul>';
+}
+
+export function reviews({call,esc,action,tag,table,card,results,json,time,showDetail,promptForm,notify}){
+  let active;
+  const path=()=>tenant+'/release-reviews/'+active.business.report_id;
+  const customer=c=>esc(c.account.organization_name);
+  const options=rows=>rows.map(([id,text])=>`<option value="${esc(id)}">${esc(text)}</option>`).join('');
+  const input=(key,label,type='text')=>`<label>${label}<input required name="${key}" type="${type}"></label>`;
+  const select=(key,label,rows)=>`<label>${label}<select required name="${key}">${options(rows)}</select></label>`;
+  const choices=s=>s.split(' ').map(v=>[v,v.replaceAll('_',' ')]);
+  async function open(id,offset=0){
+    const base=tenant+'/release-reviews/'+id;
+    const [snapshot,tasks]=await Promise.all([call(base),call(base+'/tasks?offset='+offset)]);
+    const {business:b,validation:v,decisions,outcomes,predicted}=snapshot;
+    const r=await call(service+'/impact-reports/'+b.technical_report.report_id,'report');
+    active=snapshot;
+    const rows=b.customers.map(c=>[customer(c),tag(c.exposure),tag(outcomes[c.account.customer_id]||'unresolved'),
+      predicted.includes(c.account.customer_id)?'Flagged':'Unflagged']);
+    const taskRows=tasks.items.map(t=>[esc(t.consumer_id),esc(t.action.replaceAll('_',' ')),esc(t.owner),esc(t.due_date),
+      tag(t.published_at?'Published':t.approved_at?'Approved':'Draft'),action('Review','review:task',t.task_id)]);
+    const eligible=b.breaking_findings.length&&b.customers.some(c=>c.mappings.length);
+    const nav=(offset?action('Previous','review:offset',offset-50):'')+(tasks.next_offset!=null?action('Next','review:offset',tasks.next_offset):'');
+    showDetail(card('Release review',`<div class="pad">${tag(b.environment)} · ${time(b.calculated_at)} · ${predicted.length} flagged · ${snapshot.confirmed_misses.length} confirmed misses</div>`+
+      table(['Customer','Evidence','Outcome','Prediction'],rows,'No mapped accounts in this snapshot. Missing evidence cannot establish safety.'),
+      rows.length?action('Record decision','review:decide'):'')+
+      card('Shadow validation',`<div class="pad">${v?`<b>${v.counts.would_fail} of ${v.counts.baseline_valid} baseline-valid requests would fail</b><p>${v.affected_consumers} consumers · ${v.unevaluated} unevaluated</p>${json('Rule set and daily counts',v)}`:
+        '<p>No matching validation sample in this snapshot. Approve rules on an analysis with a candidate commit, deploy them to the collector and reassess.</p>'}</div>`,
+        r.candidate_git_sha&&b.breaking_findings.length?action('Review rules','review:rules'):'')+
+      card('Migration tasks',table(['Consumer','Action','Owner','Due date','Notice',''],taskRows,'No tasks assigned for this review.')+
+        (nav?'<div class="pad">'+nav+'</div>':'')+'<div id="taskDetail"></div>',eligible?action('Assign task','review:assign'):'')+
+      card('Decision history',table(['Recorded','Account','Owner','Decision','Evidence'],decisions.map(d=>[time(d.recorded_at),esc(d.customer_id),esc(d.owner),tag(d.decision),esc(d.evidence_reference)]),'No decisions recorded.')+'<div id="rollout"></div>',action('Check rollout','review:rollout'))+
+      results(r,b));
+  }
+  function focus(id,html){
+    const box=document.getElementById(id);
+    box.innerHTML='<div class="pad stack">'+html+'</div>';
+    box.scrollIntoView({block:'nearest'});
+  }
+  function form(label,fields,button,save){
+    promptForm(label,fields,button,async data=>{
+      await save(data);
+      return ['History','Saved.'];
+    },true);
+  }
+  let notice;
+  async function command(cmd,id){
+    if(cmd==='open')return open(id);
+    const b=active.business;
+    const changes=b.breaking_findings.map(({change:c})=>[c.change_id,[c.method,c.path_template,c.field_path,c.change_type].join(' ')]);
+    if(cmd==='offset')return open(b.report_id,Number(id));
+    if(cmd==='assign')return form('Assign a migration task',
+      select('consumer_id','Consumer',b.customers.flatMap(c=>c.mappings.map(m=>[m.consumer_id,c.account.organization_name+' · '+m.consumer_id])))+
+      select('change_id','Change',changes)+select('action','Action',choices('test_candidate update_client confirm_usage verify_replacement'))+
+      input('owner','Owner ID')+input('due_date','Due date','date')+'<label>Migration ID (optional)<input name="migration_id"></label>',
+      'Assign task',async data=>{
+        if(!data.migration_id)delete data.migration_id;
+        await call(path()+'/tasks','admin',data);
+        await open(b.report_id);
+      });
+    if(cmd==='decide')return form('Record decision',
+      select('customer_id','Customer',b.customers.map(c=>[c.account.customer_id,c.account.organization_name]))+
+      select('decision','Decision',choices('review_required accepted deferred dismissed support_report confirmed_failure mitigated_before_release unaffected_with_evidence reviewed_false_alarm unresolved'))+
+      input('owner','Owner ID')+input('evidence_reference','Evidence reference'), 'Save decision',async data=>{
+        await call(path()+'/decisions','admin',{...data,event_id:crypto.randomUUID()});
+        await open(b.report_id);
+      });
+    if(cmd==='task'){
+      const detail=await call(tenant+'/partner-tasks/'+id);
+      notice=detail;
+      const t=detail.task;
+      focus('taskDetail',`<b>Client test · ${esc(detail.client_verdict)}</b><p>${esc(t.message)}</p>`+
+        json('Client test and migration evidence',detail)+
+        (t.published_at?tag('Published to inbox','green'):t.approved_at?action('Publish to partner inbox','review:publish',id):action('Approve this notice','review:approve',id)));
+    }
+    if(['approve','publish'].includes(cmd)&&notice?.task.task_id===id){
+      const revision=notice.task.revision;
+      return form(cmd==='approve'?'Approve notice':'Publish to partner inbox',`<p>${esc(notice.task.message)}</p>`,
+        cmd==='approve'?'Confirm approval':'Publish notice',async()=>{
+          await call(tenant+'/partner-tasks/'+id+'/'+(cmd==='approve'?'approve':'publish?revision='+revision),'admin',
+            cmd==='approve'?{revision,message_digest:notice.message_digest}:undefined,'POST');
+          await open(b.report_id);
+        });
+    }
+    if(cmd==='rules')return form('Approve one validation rule',select('change','Request constraint',changes)+
+      '<p>Sample 5% for one hour. This creates a rule set. The API owner must deploy it separately.</p>', 'Create rule set',async data=>{
+        const {method,path_template}=b.breaking_findings.find(f=>f.change.change_id===data.change).change;
+        const rules=await call(tenant+'/validation/rules','admin',{method,path_template,service_id:serviceId,
+          report_id:b.technical_report.report_id,approved_change_ids:[data.change],sample_rate:.05,expires_in_minutes:60});
+        focus('taskDetail','<b>Approved configuration</b><pre>'+esc(JSON.stringify(rules,null,2))+'</pre>');
+      });
+    if(cmd==='rollout')return form('Check rollout',input('deployment_id','Deployment ID')+input('baseline_version','Previous API version')+
+      input('method','HTTP method')+input('path_template','Route template')+input('window_minutes','Window in minutes','number'),
+      'Compare windows',async data=>{
+        const report=await call(path()+'/rollout','admin',{...data,window_minutes:Number(data.window_minutes)});
+        focus('rollout','<b>Rollout comparison</b><pre>'+esc(JSON.stringify(report,null,2))+'</pre>');
+      });
+  }
+  return {open,command};
+}

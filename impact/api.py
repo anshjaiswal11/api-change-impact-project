@@ -249,7 +249,7 @@ def create_app(
 
     @app.get("/console/{asset}", include_in_schema=False)
     def dashboard_asset(asset: str):
-        if asset not in {"app.js", "style.css", "sandbox.js", "connect.js", "github.js"}:
+        if asset not in {"app.js", "style.css", "sandbox.js", "connect.js", "github.js", "visuals.js", "preview.js", "reviews.js"}:
             raise HTTPException(status_code=404, detail="Asset not found.")
         return FileResponse(console / asset, headers={"Cache-Control": "no-cache"})
 
