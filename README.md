@@ -1,5 +1,14 @@
 # API Change Impact
 
+> **For recruiters:** Know which customer integrations an API change could break — before you ship it. Compares OpenAPI specs, joins findings to usage evidence, and reports impact on GitHub pull requests.
+
+**Problem:** API changes silently break customer integrations; reviewers cannot see who is affected from a diff alone.
+**What I built:** OpenAPI diffing with oasdiff, field-level evidence, tenant-scoped business impact, deprecation/migration tracking, GitHub PR advisory comments, a hosted console, and runtime health diagnostics. Includes tests, demos, and Express/FastAPI collector integrations.
+**Stack:** Python · FastAPI · PostgreSQL/SQLite · OpenAPI · GitHub Apps/PR comments
+**Try it:** Hosted console linked in *Get your first impact report* below, or run locally — see *Run locally*.
+**Author:** Ansh Jaiswal — Software Developer Intern @ AetherNova, B.Tech CSE 2027, LPU · [LinkedIn](https://www.linkedin.com/in/anshjais)
+
+---
 A backend for release reviewers who need to know which customer integrations a REST API change could affect. It compares bundled OpenAPI specifications with oasdiff and joins findings to privacy-conscious evidence in PostgreSQL or SQLite. It provides field-level evidence, tenant-scoped business impact, deprecation and migration tracking, and runtime health diagnostics for operators.
 
 [Project overview and roadmap status](project.md) · [Phase 1 architecture and rollout](docs/phase-1.md) · [Phase 2 collector, API, and migration guide](docs/phase-2.md) · [Phase 3 business impact guide](docs/phase-3.md) · [Phase 4 lifecycle and migration guide](docs/phase-4.md) · [Phase 5 runtime health guide](docs/phase-5.md)
