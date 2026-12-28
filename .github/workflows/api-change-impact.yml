@@ -1,7 +1,7 @@
 name: API customer impact
 
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, reopened, synchronize, ready_for_review, edited]
   workflow_dispatch:
     inputs:
@@ -20,14 +20,22 @@ concurrency:
 
 jobs:
   report:
-    if: ${{ github.event_name == 'workflow_dispatch' || vars.API_IMPACT_URL != '' || vars.API_IMPACT_SERVICE_ID != '' }}
+    # For external contributions, dispatch manually from the default branch.
+    # Never provide a reporting token to a fork's pull request job.
+    if: >-
+      (github.event_name == 'workflow_dispatch' &&
+       github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) ||
+      (github.event_name == 'pull_request' &&
+       github.event.pull_request.head.repo.full_name == github.repository &&
+       github.base_ref == github.event.repository.default_branch &&
+       (vars.API_IMPACT_URL != '' || vars.API_IMPACT_SERVICE_ID != ''))
     runs-on: ubuntu-latest
     timeout-minutes: 4
     steps:
       - name: Check out the trusted workflow revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.workflow_sha }}
+          ref: ${{ github.event.pull_request.base.sha || github.workflow_sha }}
           persist-credentials: false
       - name: Publish the API change impact report
         env:
