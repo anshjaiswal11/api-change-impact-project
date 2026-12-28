@@ -8,13 +8,14 @@ from .business_store import BusinessConflict, BusinessLimit, BusinessNotFound
 from .lifecycle_notify import MAX_ATTEMPTS, delivery_error
 from .models import Environment, OpaqueId
 from .runtime_engine import (
-    budget, create_incident, deployment_comparison, diagnostics, evaluate, review_record, technical_report, timeline, update_incident,
+    budget, create_incident, deployment_comparison, diagnostics, evaluate, review_record, technical_report, timeline, traffic_flow, update_incident,
 )
 from .runtime_models import (
     Alert, Anomaly, Delivery, Deployment, Incident, IncidentInput, IncidentPatch, MetricsQuery, Objectives, Policy,
     Resolve, Review, Scope, SECONDS, Window,
 )
 from .runtime_store import RuntimeStore
+from .investigations import investigate, observed_contract
 
 
 def utcnow():
@@ -65,6 +66,21 @@ def add_runtime_routes(router: APIRouter, evidence, role, admin, adapters=None) 
     def customers(tenant_id: OpaqueId, query: Filters) -> dict:
         return metrics(tenant_id, query.model_copy(update={"group_by": "customer"}))
 
+    def investigation(tenant_id, query, build):
+        now = utcnow()
+        if query.end and query.end > now:
+            raise BusinessLimit("The measurement window cannot end in the future.")
+        with store.session(tenant_id, query) as session:
+            return build(session, query, query.end or now)
+
+    @api.get("/investigations")
+    def problems(tenant_id: OpaqueId, query: Filters) -> dict:
+        return investigation(tenant_id, query, investigate)
+
+    @api.get("/observed-openapi")
+    def inventory(tenant_id: OpaqueId, query: Filters) -> dict:
+        return investigation(tenant_id, query, observed_contract)
+
     @api.get("/dashboard")
     def dashboard(tenant_id: OpaqueId, target: Target, window: Window | None = None) -> dict:
         now = utcnow()
@@ -75,8 +91,9 @@ def add_runtime_routes(router: APIRouter, evidence, role, admin, adapters=None) 
                       for group in ("service", "endpoint", "customer", "version")}
             releases = session.records("deployment", limit=3)
             series = timeline(samples, now - timedelta(seconds=2 * SECONDS[query.window]), now, session.policy.min_samples)
+            flow = traffic_flow(samples, now - timedelta(seconds=SECONDS[query.window]))
             del samples
-            return {**target.model_dump(), "as_of": now, **panels, "timeline": series, "error_budget": budget(session, now),
+            return {**target.model_dump(), "as_of": now, "flow": flow, **panels, "timeline": series, "error_budget": budget(session, now),
                     "active_anomalies": session.records("anomaly", active=True, limit=20),
                     "open_incidents": session.records("incident", active=True, limit=20),
                     "deployments": [deployment_comparison(session, release, now) for release in releases]}

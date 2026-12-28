@@ -16,6 +16,7 @@ from pydantic import TypeAdapter, ValidationError
 from starlette.datastructures import Headers
 from starlette.types import Receive, Scope, Send
 
+from .shadow import LocalReview, RuleSet, MAX_BODY
 from .models import (
     Environment, InteractionObservation, IsoTimestamp, JsonPointer, Method, ObservedField, OpaqueId,
     ApiVersion, ResponseObservation, Route, RuntimeEvent, Status, approve_pointer,
@@ -144,6 +145,7 @@ class FastAPICollector:
         observe_until: datetime | None = None,
         runtime_routes: Sequence[tuple[str, str]] = (),
         api_version: str | None = None,
+        review: RuleSet | dict | None = None,
     ):
         service_id = _consumer_id.validate_python(service_id)
         url = urlsplit(impact_url)
@@ -172,6 +174,17 @@ class FastAPICollector:
         if start and end and start >= end:
             raise ValueError("The observation window must end after it starts.")
 
+        self._review = None
+        self._review_queue = None
+        self._review_stats = _Stats()
+        self._review_url = f"{impact_url.rstrip('/')}/v2/services/{service_id}/validation-counts"
+        if review is not None:
+            bundle = RuleSet.model_validate(review)
+            if (bundle.service_id, bundle.environment) != (service_id, environment):
+                raise ValueError("The approved review must match this service and environment.")
+            if url.scheme != "https" and url.hostname not in {"localhost", "127.0.0.1", "::1"}:
+                raise ValueError("Review counts require HTTPS outside loopback.")
+            self._review = LocalReview(bundle)
         self._runtime_routes = {_request_key.validate_python(key) for key in runtime_routes}
         if self._runtime_routes and url.scheme != "https" and url.hostname not in {"localhost", "127.0.0.1", "::1"}:
             raise ValueError("Runtime telemetry requires HTTPS outside loopback.")
@@ -202,6 +215,8 @@ class FastAPICollector:
         counts = asdict(self._stats)
         if self._runtime_routes:
             counts.update({f"runtime_{key}": value for key, value in asdict(self._runtime_stats).items()})
+        if self._review:
+            counts.update({f"review_{key}": value for key, value in asdict(self._review_stats).items()})
         return counts
 
     def runtime_middleware(self, app):
@@ -260,7 +275,8 @@ class FastAPICollector:
 
     async def flush(self) -> None:
         """Give queued evidence time to finish before a request-scoped runtime freezes."""
-        queues = [q for q in (self._queue, self._runtime_queue) if q is not None]
+        self._drain_review()
+        queues = [q for q in (self._queue, self._runtime_queue, self._review_queue) if q is not None]
         with suppress(TimeoutError):
             await asyncio.wait_for(asyncio.gather(*(q.join() for q in queues)), timeout=_SHUTDOWN_GRACE)
 
@@ -275,17 +291,29 @@ class FastAPICollector:
                 rule = collector._request_rules.get((scope["method"], self.path_format))
                 timestamp = collector._timestamp()
                 capture = None
-                if (timestamp and rule is not None and collector._active_captures < min(32, collector._queue_size)
-                        and not collector._queue.full() and _json_headers(Headers(scope=scope))):
-                    capture = _RequestCapture(rule, bytearray())
+                review = collector._review
+                active = review and review.active(scope["method"], self.path_format)
+                if active and timestamp is None and (collector._observe_from or collector._observe_until):
+                    now = datetime.now(timezone.utc)
+                    if (collector._observe_from and now < collector._observe_from) or (
+                            collector._observe_until and now >= collector._observe_until):
+                        active = False
+                sampled = active and timestamp is not None and random() < review.bundle.sample_rate
+                busy = collector._active_captures >= min(32, collector._queue_size) or collector._queue.full()
+                ordinary = timestamp and rule is not None
+                if (ordinary or (sampled and review.needs_body)) and not busy and _json_headers(Headers(scope=scope)):
+                    capture = _RequestCapture(rule or [], bytearray())
                     collector._active_captures += 1
-                scope[_CAPTURE_KEY] = (timestamp, capture)
+                scope[_CAPTURE_KEY] = (timestamp, capture if ordinary else None)
+                limit = collector._max_body_bytes if ordinary else min(collector._max_body_bytes, MAX_BODY)
+                if active:
+                    scope["specferry.review"] = (capture, sampled, busy)
 
                 async def capture_receive():
                     message = await receive()
                     if message["type"] == "http.request" and capture.capture:
                         chunk = message.get("body", b"")
-                        if len(capture.body) + len(chunk) <= collector._max_body_bytes:
+                        if len(capture.body) + len(chunk) <= limit:
                             capture.body.extend(chunk)
                             capture.complete = not message.get("more_body", False)
                         else:
@@ -294,9 +322,10 @@ class FastAPICollector:
                     return message
 
                 try:
-                    await super().handle(scope, capture_receive if timestamp and capture else receive, send)
+                    await super().handle(scope, capture_receive if capture else receive, send)
                 finally:
                     scope.pop(_CAPTURE_KEY, None)
+                    scope.pop("specferry.review", None)
                     if capture is not None:
                         collector._active_captures -= 1
 
@@ -305,6 +334,14 @@ class FastAPICollector:
 
                 async def observe(request: Request) -> Response:
                     response = await handle(request)
+                    state = request.scope.get("specferry.review")
+                    if state and 200 <= response.status_code < 300 and collector._review.active(request.method, self.path_format):
+                        try:
+                            if not collector._review.record(request, *state):
+                                collector._review_stats.dropped += 1
+                        except Exception:
+                            # Telemetry must never turn a successful write into an application failure.
+                            collector._review_stats.dropped += 1
                     collector._observe(request, self.path_format, response)
                     return response
 
@@ -381,6 +418,17 @@ class FastAPICollector:
         ))
         self._stats.queued += 1
 
+    def _drain_review(self):
+        if self._review_queue is not None:
+            size = self._review_queue.qsize()
+            self._review_stats.dropped += self._review.drain(self._review_queue)
+            self._review_stats.queued += self._review_queue.qsize() - size
+
+    async def _periodic_review(self):
+        while True:
+            await asyncio.sleep(60)
+            self._drain_review()
+
     @asynccontextmanager
     async def run(self, *, transport: httpx2.AsyncBaseTransport | None = None):
         """Start with the host app's lifespan and drain queued evidence on normal shutdown."""
@@ -399,10 +447,21 @@ class FastAPICollector:
             if self._runtime_routes:
                 self._runtime_queue = asyncio.Queue(maxsize=self._queue_size)
                 streams.append((self._runtime_queue, self._runtime_url, self._runtime_stats))
+            timer = None
+            if self._review:
+                self._review_queue = asyncio.Queue(maxsize=self._queue_size)
+                streams.append((self._review_queue, self._review_url, self._review_stats))
+                timer = asyncio.create_task(self._periodic_review())
             workers = [asyncio.create_task(self._deliver(q, client, url, stats)) for q, url, stats in streams]
             try:
                 yield
             finally:
+                if timer:
+                    timer.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await timer
+                    self._drain_review()
+                    self._review_queue = None
                 self._queue = self._runtime_queue = None
                 with suppress(TimeoutError):
                     await asyncio.wait_for(asyncio.gather(*(q.join() for q, _, _ in streams)), _SHUTDOWN_GRACE)

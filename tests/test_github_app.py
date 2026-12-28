@@ -51,7 +51,8 @@ def console(enabled, monkeypatch, database, specs):
             return {"token": "installation-token"}
         assert path.startswith("/repos/demo/orders/") and token == "installation-token"
         if path.endswith("/pulls/2"):
-            return {"state": "open", "head": {"repo": {"id": 42}, "sha": state["sha"]},
+            return {"state": "closed" if state.get("merged") else "open", "merged": bool(state.get("merged")),
+                    "merge_commit_sha": "c"*40, "head": {"repo": {"id": 42}, "sha": state["sha"]},
                     "base": {"repo": {"id": 42}, "sha": "b"*40}}
         if "/contents/" in path:
             spec = specs["baseline" if path.endswith("b"*40) else "candidate"]
@@ -110,11 +111,26 @@ def test_github_authorization_and_event_lifecycle(console):
     assert send(client, EVENT).json()["duplicate"]
     assert len(log) == 1 and log[0][:2] == ("POST", "/repos/demo/orders/issues/2/comments")
     assert "controlled test traffic" in log[0][2] and "unit-secret" not in log[0][2]
+    private_id = log[0][2].split("/#review=")[1].split(")")[0]
+    link = url.removesuffix("/github") + "/release-reviews/" + private_id
+    assert client.get(link, headers=auth(keys["report"])).status_code == 401
+    saved_review = client.get(link).json()
+    assert saved_review["source"] == "github" and saved_review["pull"] == 2
+    assert saved_review["business"]["technical_report"]["candidate_git_sha"] == "a"*40
+    assert keys["admin"] not in log[0][2] and keys["tenant_id"] not in log[0][2]
     state["sha"] = "d"*40
     assert send(client, EVENT | {"action": "synchronize"}).json()["queued"]
     assert log[-1][:2] == ("PATCH", "/repos/demo/orders/issues/comments/888")
     job = client.get(url).json()["jobs"][0]
     assert job["state"] == "published" and job["comment_id"] == 888
+    state["merged"] = True
+    closed = EVENT | {"action":"closed", "pull_request": EVENT["pull_request"] | {"merged":True}}
+    assert send(client, closed).json()["queued"]
+    assert send(client, closed).json()["duplicate"]
+    merged = client.get(url).json()["jobs"][0]
+    assert merged["merge_state"] == "saved" and len(log)==2
+    result = client.get(url.removesuffix("/github")+"/release-reviews/"+merged["merge_review_id"]).json()
+    assert result["business"]["technical_report"]["candidate_git_sha"] == "c"*40
     assert client.delete(url.removesuffix("/github") + "/connection").status_code == 200
     assert send(client, EVENT).json()["ignored"]
     saved = client.get("/v2/services/" + keys["service_id"] + "/impact-reports/" + job["report_id"],

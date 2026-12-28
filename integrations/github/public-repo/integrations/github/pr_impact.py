@@ -329,6 +329,12 @@ def render_staging_comment(
         "Staging counts reflect available evidence. Field exposure records what the API returned. "
         "A dependency requires separate confirmation. Release safety is undetermined.",
     ])
+    if report.get("analysis_status") == "partial":
+        lines.append("**Partial analysis.** Review unsupported changes in the saved report.")
+    if counts := report.get("review_counts"):
+        lines.append(f"Distinct request senders {int(counts['request_senders'])} · "
+                     f"response recipients {int(counts['response_recipients'])} · "
+                     f"confirmed consumers {int(counts['confirmed_consumers'])}.")
     findings = sorted(
         report["findings"],
         key=lambda row: not (row["change"].get("breaking") and row["change"].get("field_path")),

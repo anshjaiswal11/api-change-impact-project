@@ -9,5 +9,7 @@ onboarding/*.md
 **/__pycache__/
 onboard_customer.py
 tests/
+**/node_modules/
+**/*.tgz
 *.impact.json
 requirements-dev.txt

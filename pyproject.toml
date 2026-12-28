@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "api-change-impact"
-version = "0.8.0"
+version = "0.10.0"
 description = "Customer impact reports and a FastAPI response evidence collector"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -15,8 +15,8 @@ packages = ["impact", "onboarding", "integrations.express"]
 
 [tool.setuptools.package-data]
 onboarding = ["collector-pyproject.toml"]
-"integrations.express" = ["apiImpact.js"]
-impact = ["console/*.html", "console/*.js", "console/*.css"]
+"integrations.express" = ["*.js", "index.d.ts", "package.json", "README.md"]
+impact = ["console/*.html", "console/*.js", "console/*.css", "console/*.woff2", "console/*.webp", "console/*.svg", "console/*-license.txt"]
 
 [tool.setuptools.dynamic]
 dependencies = {file = ["requirements.txt"]}

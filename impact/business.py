@@ -216,7 +216,7 @@ def calculate_report(
     return BusinessReport(
         report_id=uuid4(), tenant_id=tenant, service_id=technical.service_id,
         environment=technical.environment or "legacy", calculated_at=now,
-        technical_report=ReportMetadata.model_validate(technical.model_dump(exclude={"findings"})),
+        technical_report=ReportMetadata.model_validate(technical.model_dump(include=set(ReportMetadata.model_fields))),
         max_billing_age_days=max_age, customers=customers, summary=summarize(customers),
         breaking_findings=list(findings.values()), unlinked_evidence_consumers=len(unlinked),
     )

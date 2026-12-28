@@ -12,6 +12,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from pydantic import Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 
+from .business_models import BusinessRequest
 from .connections import Connection, RepositorySource, fetch_contract, save_settings
 from .contract_diff import DiffUnavailable, InvalidSpec
 from .github_client import AppCredentials
@@ -34,9 +35,33 @@ def digest(value: str) -> str:
     return hashlib.sha256(value.encode()).hexdigest()
 
 
-def comment(report, test: bool) -> str:
+def comment(report, test: bool, business=None, snapshot=None, origin="") -> str:
     risks = [f for f in report.findings if f.change.breaking]
-    exposed = sum(f.coverage.consumers_with_field_exposure > 0 for f in risks)
+    exposed = sum(f.change.schema_location == "response" and f.coverage.consumers_with_field_exposure > 0 for f in risks)
+    sent = sum(bool(f.field_evidence and f.field_evidence.observed_in_request) for f in risks)
+    counts = report.review_counts
+    details = ""
+    if counts:
+        details += (f"| Distinct request senders | {counts.request_senders} |\n"
+                    f"| Distinct response recipients | {counts.response_recipients} |\n"
+                    f"| Distinct consumers with confirmed dependencies | {counts.confirmed_consumers} |\n"
+                    f"| Risky changes with incomplete capture | {counts.evidence_gaps} |\n")
+    review = f"**{report.analysis_status.title()} analysis** · {len(report.analysis_gaps)} coverage warnings.\n\n"
+    if business:
+        review += f"Mapped accounts for review · {business.summary.accounts_by_exposure['observed']} observed, " \
+                  f"{business.summary.accounts_by_exposure['confirmed']} confirmed.\n\n"
+        if validation := (snapshot or {}).get("validation"):
+            c = validation["counts"]
+            review += "Approved local checks · "
+            if c["baseline_valid"]:
+                review += (f"{c['would_fail']} of {c['baseline_valid']} baseline-valid requests would fail "
+                           f"({validation['failure_percent']}%). {validation['mapped_partners']} mapped partners sent failures. ")
+            else:
+                review += "No baseline-valid samples. Impact remains unknown. "
+            review += f"{validation['unevaluated']} unevaluated, {c['preexisting']} pre-existing failures.\n\n"
+        else:
+            review += "No matching local validation sample for this revision.\n\n"
+        review += f"[Private release report (sign in)]({origin}/#review={business.report_id})\n\n"
     confirmed = sum(f.coverage.consumers_with_confirmed_dependencies > 0 for f in risks)
     baseline = report.baseline_git_sha[:12] if report.baseline_git_sha else "deployed API"
     label = "\n**Verification with controlled test traffic.**\n" if test else ""
@@ -46,27 +71,36 @@ def comment(report, test: bool) -> str:
         f"| 14-day evidence snapshot | Count |\n|---|---:|\n"
         f"| Contract changes | {report.finding_count} |\n"
         f"| Breaking or potentially breaking | {len(risks)} |\n"
-        f"| Of these, changes with observed field exposure | {exposed} |\n"
+        f"| Of these, changes with observed request senders | {sent} |\n"
+        f"| Of these, changes with response recipients | {exposed} |\n"
         f"| Of these, changes with confirmed dependencies | {confirmed} |\n"
-        f"| Consumers observed across the service | {report.observed_consumers_in_window} |\n\n"
+        f"| Consumers observed across the service | {report.observed_consumers_in_window} |\n{details}\n{review}"
         "Exposure alone does not prove dependency. Missing observations cannot establish safety.\n\n"
         f"Impact report {report.report_id} · {report.analyzed_at.isoformat()}"
     )
 
 
-def analyze(repo, config, service, evidence, diff):
-    head, base = repo.revision(config.pull)
+def analyze(repo, config, service, evidence, diff, *, merged=False, original=None):
+    head, base = repo.revision(config.pull, merged=merged)
+    if original and original.baseline_git_sha:
+        baseline_sha = original.baseline_git_sha
+    else:
+        baseline_sha = base
     candidate = repo.contract(config.spec_path, head)
     if config.api:
         baseline = fetch_contract(config.api)
-    elif base:
-        baseline = repo.contract(config.spec_path, base)
+    elif baseline_sha:
+        baseline = repo.contract(config.spec_path, baseline_sha)
     else:
         raise HTTPException(422, "Enter a deployed API URL or an open PR number to compare with its base.")
     try:
+        if original:
+            from .contract_diff import _serialize_spec
+            if digest(_serialize_spec(baseline)) != original.baseline_digest:
+                raise HTTPException(409, "Original baseline changed. Supply the original bundled document.")
         request = ReportAnalysisRequest(baseline=baseline, candidate=candidate, field_level=True,
                                         environment="production", candidate_git_sha=head,
-                                        baseline_git_sha=None if config.api else base)
+                                        baseline_git_sha=None if config.api else baseline_sha)
         report = create_report(service, request, evidence, diff)
     except (AnalysisLimit, ValidationError, InvalidSpec, RecursionError, ValueError):
         raise HTTPException(422, "Check both bundled OpenAPI documents and the evidence window.") from None
@@ -105,9 +139,10 @@ def add_github_routes(app, router, store, admin, diff):
             result = dict(enabled=True, slug=credentials.slug, repositories=[c["repository"] for c in session(conn, tenant_id)])
             if current:
                 result["config"] = json.loads(current[4])
-                result["jobs"] = [dict(pull=r[0], state=r[1], report_id=r[2], comment_id=r[3]) for r in sql(
-                    conn, """SELECT pull_number,state,report_id,comment_id FROM github_jobs
-                          WHERE link_id=? ORDER BY updated DESC LIMIT 5""", (current[3],)).fetchall()]
+                result["jobs"] = [dict(pull=r[0], state=r[1], report_id=r[2], comment_id=r[3],
+                                       business_report_id=r[4], merge_state=r[5], merge_review_id=r[6]) for r in sql(
+                    conn, """SELECT pull_number,state,report_id,comment_id,review_id,merge_state,merge_review_id
+                          FROM github_jobs WHERE link_id=? ORDER BY updated DESC LIMIT 5""", (current[3],)).fetchall()]
             return result
 
     @routes.post("/start")
@@ -193,6 +228,8 @@ def add_github_routes(app, router, store, admin, diff):
             service = sql(conn, "SELECT service_id FROM console_workspaces WHERE tenant_id=?", (tenant_id,)).fetchone()[0]
         repo = gh.repository(*pair, data.repository)
         report, _ = analyze(repo, data, service, db, diff)
+        business, _ = store.assess(tenant_id, BusinessRequest(service_id=service, technical_report_id=report.report_id),
+                                   source="github", pull=data.pull)
         settings = Connection(**data.model_dump(exclude={"test"}), report_id=report.report_id)
         with store._write(tenant_id) as conn:
             if current != link(conn, tenant_id) or (not current and choice not in session(conn, tenant_id)):
@@ -207,7 +244,7 @@ def add_github_routes(app, router, store, admin, diff):
                 sql(conn, "UPDATE github_links SET settings=? WHERE tenant_id=?", (data.model_dump_json(), tenant_id))
             sql(conn, "DELETE FROM github_sessions WHERE tenant_id=?", (tenant_id,))
             save_settings(store, conn, tenant_id, settings)
-        return {"connection": settings, "report": report}
+        return {"connection": settings, "report": report, "business_report_id": business.report_id}
 
     def process(tenant, service, current, pull, job_id):
         installation, rid, name, key, settings = current
@@ -218,6 +255,8 @@ def add_github_routes(app, router, store, admin, diff):
             repo = enabled().repository(installation, rid, name)
             config = Setup.model_validate_json(settings).model_copy(update={"pull": pull})
             report, revision = analyze(repo, config, service, db, diff)
+            business, snapshot = store.assess(tenant, BusinessRequest(service_id=service, technical_report_id=report.report_id),
+                                              source="github", pull=pull)
             if revision != repo.revision(pull):
                 raise HTTPException(409, "Stale revision.")
             # Serialize only the final publish, so a disconnect or newer job invalidates this run.
@@ -228,26 +267,60 @@ def add_github_routes(app, router, store, admin, diff):
                 if current != link(conn, tenant):
                     sql(conn, "UPDATE github_jobs SET state='superseded'" + where, args)
                     return
-                cid = repo.publish(pull, row[0], comment(report, config.test))
-                sql(conn, """UPDATE github_jobs SET state='published',updated=?,report_id=?,comment_id=?""" + where,
-                    (int(time()), str(report.report_id), cid, *args))
+                cid = repo.publish(pull, row[0], comment(report, config.test, business, snapshot, enabled().origin))
+                sql(conn, """UPDATE github_jobs SET state='published',updated=?,report_id=?,comment_id=?,review_id=?""" + where,
+                    (int(time()), str(report.report_id), cid, str(business.report_id), *args))
         except Exception as exc:
             LOG.warning("GitHub analysis failed (%s)", type(exc).__name__)
             with store._write(tenant) as conn:
                 sql(conn, "UPDATE github_jobs SET state='failed',updated=?" + where, (int(time()), *args))
 
-    def queue(tenant, pull, delivery, tasks, expected=None):
+    def merged_review(tenant, service, current, pull, delivery, previous):
+        where = " WHERE link_id=? AND pull_number=? AND merge_delivery=?"
+        params = (current[3], pull, delivery)
+        try:
+            _consume(db, [("github:" + tenant, 86400, 120), ("github_burst:" + tenant, 60, 20)])
+            repo = enabled().repository(*current[:3])
+            config = Setup.model_validate_json(current[4]).model_copy(update={"pull": pull})
+            original = db.get_report(service, previous)
+            report, revision = analyze(repo, config, service, db, diff, merged=True, original=original)
+            if repo.revision(pull, merged=True) != revision:
+                raise HTTPException(409, "Merge revision changed.")
+            business, _ = store.assess(tenant, BusinessRequest(service_id=service, technical_report_id=report.report_id),
+                                       source="merged", pull=pull)
+            with store._write(tenant) as conn:
+                if link(conn, tenant) != current:
+                    raise HTTPException(409, "Connection changed.")
+                sql(conn, "UPDATE github_jobs SET merge_state='saved',merge_review_id=?" + where,
+                    (str(business.report_id), *params))
+        except Exception as exc:
+            LOG.warning("Merged review failed (%s)", type(exc).__name__)
+            with store._write(tenant) as conn:
+                sql(conn, "UPDATE github_jobs SET merge_state='failed'" + where, params)
+
+    def queue(tenant, pull, delivery, tasks, expected=None, *, merged=False):
         with store._write(tenant) as conn:
             current = link(conn, tenant)
             if not current or (expected and current[:3] != expected):
                 return {"ignored": True}
             service = sql(conn, "SELECT service_id FROM console_workspaces WHERE tenant_id=?", (tenant,)).fetchone()[0]
+            if merged:
+                prior = sql(conn, """SELECT report_id,merge_state,merge_delivery FROM github_jobs
+                    WHERE link_id=? AND pull_number=? AND state='published'""", (current[3], pull)).fetchone()
+                if not prior:
+                    return {"ignored": True}
+                if prior[2] == delivery and prior[1] != "failed":
+                    return {"duplicate": True}
+                sql(conn, """UPDATE github_jobs SET merge_state='processing',merge_delivery=?,merge_review_id=NULL
+                    WHERE link_id=? AND pull_number=?""", (delivery, current[3], pull))
+                tasks.add_task(merged_review, tenant, service, current, pull, delivery, prior[0])
+                return {"queued": True}
             job = str(uuid4())
             now = int(time())
             result = sql(conn, """INSERT INTO github_jobs(link_id,pull_number,delivery,job_id,state,updated)
                 VALUES (?,?,?,?,'processing',?)
                 ON CONFLICT(link_id,pull_number) DO UPDATE SET delivery=excluded.delivery,
-                    job_id=excluded.job_id,state='processing',updated=excluded.updated,report_id=NULL
+                    job_id=excluded.job_id,state='processing',updated=excluded.updated,report_id=NULL,review_id=NULL
                 WHERE github_jobs.delivery<>excluded.delivery OR github_jobs.state='failed'
                     OR (github_jobs.state='processing' AND github_jobs.updated<?)""",
                 (current[3], pull, delivery, job, now, now-180))
@@ -279,7 +352,8 @@ def add_github_routes(app, router, store, admin, diff):
                             (installation, item["id"]))
                 sql(conn, "DELETE FROM github_sessions WHERE installation_id=? OR installation_id=0", (installation,))
             return {"revoked": True}
-        if event != "pull_request" or action not in ("opened", "reopened", "synchronize", "ready_for_review"):
+        merged = action == "closed" and (payload.get("pull_request") or {}).get("merged") is True
+        if event != "pull_request" or not (merged or action in ("opened", "reopened", "synchronize", "ready_for_review")):
             return {"ignored": True}
         repository = payload.get("repository") or {}
         rid, name = repository.get("id"), repository.get("full_name")
@@ -290,7 +364,7 @@ def add_github_routes(app, router, store, admin, diff):
         with db._connection() as conn:
             row = sql(conn, "SELECT tenant_id FROM github_links WHERE repository_id=? AND installation_id=?",
                       (rid, installation)).fetchone()
-        return queue(row[0], pull, delivery, tasks, (installation, rid, name)) if row else {"ignored": True}
+        return queue(row[0], pull, delivery, tasks, (installation, rid, name), merged=merged) if row else {"ignored": True}
 
     @public.post("/webhook", status_code=202)
     async def webhook(request: Request, tasks: BackgroundTasks):

@@ -2,6 +2,7 @@ import os
 from pathlib import Path
 
 from impact.api import create_app
+from impact.runtime_notify import partner_webhooks
 
 
 database_url = (
@@ -15,5 +16,6 @@ if os.environ.get("VERCEL") == "1" and not database_url:
 bundled_binary = Path(__file__).resolve().parent / "bin" / "oasdiff"
 app = create_app(
     database_url=database_url,
+    partner_destinations=partner_webhooks(os.environ.get('SPECFERRY_NOTICE_ROUTES', '[]')),
     oasdiff_path=str(bundled_binary) if bundled_binary.is_file() else None,
 )

@@ -251,7 +251,14 @@ class BusinessStore:
                         for change_id, payload in cohorts if change_id in breaking]
             return technical, accounts, evidence
 
-    def save_report(self, report: BusinessReport) -> None:
+    def assess(self, tenant: str, request, *, source: str = "manual", pull: int | None = None):
+        from .business import calculate_report
+        technical, accounts, signals = self.assessment_inputs(tenant, request.service_id, request.technical_report_id)
+        report = calculate_report(tenant, technical, accounts, signals, datetime.now(timezone.utc), request.max_billing_age_days)
+        return report, self.save_report(report, source, pull)
+
+    def save_report(self, report: BusinessReport, source="manual", pull=None) -> dict:
+        from .validation import revision_snapshot
         tenant, report_id = report.tenant_id, str(report.report_id)
         payload = report.model_dump_json()
         if len(payload.encode()) > MAX_SNAPSHOT_BYTES:
@@ -259,8 +266,14 @@ class BusinessStore:
         header = report.model_dump_json(exclude={"customers", "breaking_findings", "unlinked_evidence_consumers"})
         now = utc_timestamp(report.calculated_at)
         with self._write(tenant) as connection:
+            snapshot = {"source": source, "pull": pull, "validation": revision_snapshot(self, connection, report)}
+            encoded = json.dumps(snapshot)
+            if len(encoded) > MAX_SNAPSHOT_BYTES:
+                raise BusinessLimit("Validation snapshot exceeds the synchronous export limit.")
             self._execute(connection, "INSERT INTO business_reports VALUES (?, ?, ?, ?, ?, ?, ?)",
                           (tenant, report_id, report.service_id, report.environment, now, header, payload))
+            self._execute(connection, "INSERT INTO release_reviews VALUES (?,?,?,?)",
+                          (tenant, report_id, str(report.technical_report.report_id), encoded))
             statement = "INSERT INTO business_report_accounts VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
             if self.evidence.database_url:
                 statement = statement.replace("?", "%s")
@@ -270,6 +283,17 @@ class BusinessStore:
                      item.exposure, item.priority, item.model_dump_json())
                     for position, item in enumerate(report.customers, 1)
                 ))
+
+        return snapshot
+
+    def review(self, tenant: str, review_id: UUID) -> tuple[BusinessReport, dict]:
+        with self.evidence._connection() as conn:
+            row = self._execute(conn, """SELECT b.report_json, r.snapshot FROM business_reports b
+                JOIN release_reviews r ON r.tenant_id=b.tenant_id AND r.review_id=b.report_id
+                WHERE r.tenant_id=? AND r.review_id=?""", (tenant, str(review_id))).fetchone()
+            if not row:
+                raise BusinessNotFound
+            return BusinessReport.model_validate_json(row[0]), json.loads(row[1])
 
     def report(self, tenant: str, report_id: UUID) -> BusinessReport:
         with self.evidence._connection() as connection:
@@ -355,8 +379,10 @@ class BusinessStore:
     def prune_reports(self, tenant: str, before: datetime) -> int:
         with self._write(tenant) as connection:
             rows = self._execute(connection, """DELETE FROM business_reports WHERE tenant_id = ? AND report_id IN (
-                    SELECT report_id FROM business_reports WHERE tenant_id = ? AND created_at < ?
-                    ORDER BY created_at, report_id LIMIT 100)""",
+                    SELECT b.report_id FROM business_reports b WHERE b.tenant_id = ? AND b.created_at < ?
+                    AND NOT EXISTS (SELECT 1 FROM partner_tasks t WHERE t.tenant_id=b.tenant_id AND t.review_id=b.report_id)
+                    AND NOT EXISTS (SELECT 1 FROM release_decisions d WHERE d.tenant_id=b.tenant_id AND d.review_id=b.report_id)
+                    ORDER BY b.created_at, b.report_id LIMIT 100)""",
                 (tenant, tenant, utc_timestamp(before)),
             )
             self._audit(connection, tenant, "admin", "reports_pruned", utc_timestamp(before))

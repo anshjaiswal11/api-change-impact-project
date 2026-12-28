@@ -81,11 +81,38 @@ def test_ingestion_auth_idempotency_atomicity_and_retention(api):
     assert send(api, [older]).status_code == 409
 
 
+def test_readiness_and_private_cache_headers(api, monkeypatch):
+    import sqlite3
+    from impact.store import EvidenceStore
+
+    assert api.get("/readyz").json() == {"status": "ready"}
+    assert send(api, [event()]).headers["cache-control"] == "no-store"
+    for path in ("/v2/services/orders/impact-reports", "/readyz"):
+        assert api.get(path).headers["cache-control"] == "no-store"
+
+    def unavailable(self):
+        raise sqlite3.OperationalError("private database address")
+
+    monkeypatch.setattr(EvidenceStore, "schema_ready", unavailable)
+    assert api.get("/healthz").status_code == 200
+    failure = api.get("/readyz")
+    assert failure.status_code == 503 and "private" not in failure.text
+
+
 def test_console_assets_and_timeline(api):
     index = api.get("/")
     assert index.status_code == 200 and "workspace" in index.text
     assert "frame-ancestors 'none'" in index.headers["content-security-policy"]
-    for asset in ("app.js", "style.css", "sandbox.js"):
+    assert "Ship API changes" in index.text and 'href="/app"' in index.text
+    for route in ("node", "fastapi", "github", "openapi"):
+        assert f'href="/app#setup={route}"' in index.text
+    app = api.get("/app")
+    assert app.status_code == 200 and 'id="auth"' in app.text
+    assert app.headers["content-security-policy"] == index.headers["content-security-policy"]
+    for asset in ("ferry1600.webp", "ferry780.webp", "mark.svg", "dm.woff2", "news.woff2"):
+        assert api.get("/console/" + asset).status_code == 200
+    for asset in ("app.js", "style.css", "sandbox.js", "visuals.js", "preview.js",
+                  "reviews.js", "landing.js", "landing.css"):
         page = api.get("/console/" + asset)
         assert page.status_code == 200
         assert ADMIN not in page.text and INGEST not in page.text
@@ -95,6 +122,11 @@ def test_console_assets_and_timeline(api):
     assert send(api, [event(90), event(20, status_code=503, duration_ms=1050),
                       event(10, environment="other")]).is_success
     dashboard = call(api, "/dashboard", token=READER, window="1m")
+    assert dashboard["flow"]["omitted_requests"] == 0
+    link, = dashboard["flow"]["links"]
+    assert link["requests"] == link["failed"] == 1
+    assert link["endpoint"] == "GET /orders/{id}"
+    assert "consumer_a" not in str(link)
     points = dashboard["timeline"]
     assert len(points) == 20
     assert sum(p["requests"] for p in points[:10]) == 1
@@ -252,7 +284,8 @@ def test_ingestion_quota_and_long_objective_window(api, database, monkeypatch):
         # Generate a long analytical window in SQL, independently of collector performance.
         store._execute(conn, """WITH RECURSIVE series(i) AS (
             SELECT 1 UNION ALL SELECT i + 1 FROM series WHERE i < 100001
-        ) INSERT INTO runtime_events
+        ) INSERT INTO runtime_events (service_id, event_id, environment, observed_at, method, path_template,
+                                      api_version, consumer_id, status_code, duration_ms, error, sample_rate)
         SELECT 'orders', CAST(i AS TEXT), 'production', ?, 'GET', '/orders', NULL, NULL,
             CASE WHEN i <= 10 THEN 500 ELSE 200 END, i, NULL, 1.0 FROM series""",
             ((fixed - timedelta(hours=2)).isoformat(),))

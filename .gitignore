@@ -13,3 +13,5 @@ dist/
 *.sqlite3-wal
 
 *.impact.json
+node_modules/
+*.tgz

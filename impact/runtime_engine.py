@@ -1,4 +1,4 @@
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import datetime, timedelta
 from uuid import UUID
 
@@ -273,6 +273,24 @@ def update_incident(session: RuntimeSession, identifier: UUID, patch: IncidentPa
     if status == "resolved" or (changed and status != "closed"):
         record_alert(session, "incident", str(identifier), incident.severity, {}, now, resolve=status == "resolved")
     return incident
+
+
+def traffic_flow(samples: list[Sample], start: datetime, limit: int = 100) -> dict:
+    """Show only measured account/operation pairs, never a Cartesian join of the panels."""
+    pairs, failures = Counter(), Counter()
+    total = 0
+    for row in samples:
+        if row.at < start:
+            continue
+        key = (row.customer, row.endpoint)
+        pairs[key] += 1
+        failures[key] += int(row.failed)
+        total += 1
+    links = [
+        {"customer": customer, "endpoint": endpoint, "requests": count, "failed": failures[customer, endpoint]}
+        for (customer, endpoint), count in pairs.most_common(limit)
+    ]
+    return {"links": links, "omitted_requests": total - sum(link["requests"] for link in links)}
 
 
 def timeline(samples: list[Sample], start: datetime, end: datetime, minimum: int) -> list[dict]:

@@ -48,7 +48,7 @@ class RequestBodyLimit:
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] == "http" and scope["path"].startswith(("/v3/tenants/", "/v3/console/", "/v3/github/")):
+        if scope["type"] == "http" and scope["path"].startswith(("/v1/", "/v2/", "/v3/", "/readyz")):
             send_response = send
 
             async def no_store(message):
@@ -121,6 +121,7 @@ def _service_tokens(variable: str, operator_token: str) -> dict[str, bytes]:
 def create_app(
     *, db_path: Path | None = None, oasdiff_path: str | None = None, api_token: str | None = None,
     database_url: str | None = None, runtime_adapters: dict[str, dict[str, RuntimeAdapter]] | None = None,
+    partner_destinations: dict | None = None,
 ) -> FastAPI:
     token = api_token if api_token is not None else os.environ.get("API_IMPACT_TOKEN", "")
     if not _valid_token(token):
@@ -152,8 +153,8 @@ def create_app(
         yield
 
     app = FastAPI(
-        title="API Change Impact",
-        version="0.8.0",
+        title="SpecFerry · API Change Impact",
+        version="0.10.0",
         description="Join OpenAPI changes with service-scoped request, response, and dependency evidence.",
         lifespan=lifespan,
     )
@@ -231,13 +232,28 @@ def create_app(
 
     console = Path(__file__).with_name("console")
 
-    @app.get("/", include_in_schema=False)
-    def dashboard_index():
-        return FileResponse(console / "index.html", headers={
+    def console_page(filename: str):
+        return FileResponse(console / filename, headers={
             "Content-Security-Policy": "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; "
                                        "object-src 'none'; form-action 'none'; connect-src 'self' https://api.github.com",
             "Referrer-Policy": "no-referrer", "Cache-Control": "no-store",
             "X-Content-Type-Options": "nosniff",
+        })
+
+    @app.get("/", include_in_schema=False)
+    def landing_page():
+        return console_page("landing.html")
+
+    @app.get("/app", include_in_schema=False)
+    def dashboard_index():
+        return console_page("index.html")
+
+    @app.get("/console/specferry-node.tgz", include_in_schema=False)
+    def node_package():
+        from onboarding.build_kit import node_archive
+        return Response(content=node_archive(), media_type="application/gzip", headers={
+            "Content-Disposition": 'attachment; filename="specferry-node.tgz"',
+            "Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff",
         })
 
     @app.get("/console/collectors.zip", include_in_schema=False)
@@ -248,13 +264,28 @@ def create_app(
 
     @app.get("/console/{asset}", include_in_schema=False)
     def dashboard_asset(asset: str):
-        if asset not in {"app.js", "style.css", "sandbox.js", "connect.js", "github.js"}:
+        if asset not in {
+            "app.js", "style.css", "sandbox.js", "connect.js", "github.js",
+            "visuals.js", "preview.js", "reviews.js", "landing.js", "landing.css",
+            "ferry780.webp", "ferry1600.webp", "dm.woff2", "news.woff2",
+            "dm-sans-license.txt", "newsreader-license.txt", "mark.svg",
+        }:
             raise HTTPException(status_code=404, detail="Asset not found.")
         return FileResponse(console / asset, headers={"Cache-Control": "no-cache"})
 
     @app.get("/healthz")
     def health() -> dict[str, str]:
         return {"status": "ok"}
+
+    @app.get("/readyz", include_in_schema=False)
+    def readiness() -> dict[str, str]:
+        try:
+            ready = os.access(binary, os.X_OK) and store.schema_ready()
+        except (sqlite3.Error, psycopg.Error):
+            ready = False
+        if not ready:
+            raise HTTPException(status_code=503, detail="Service unavailable.")
+        return {"status": "ready"}
 
     def validate_credentials(service_id: str, request: CredentialRegistration) -> None:
         digests = {request.ingest_sha256, request.report_sha256}
@@ -428,6 +459,6 @@ def create_app(
         return {"deleted": deleted, "retained_since": cutoff}
 
     add_workspace_routes(app, store, operator_digest)
-    add_business_routes(app, store, bearer, require_operator, environment_digests, contract_diff, runtime_adapters)
+    add_business_routes(app, store, bearer, require_operator, environment_digests, contract_diff, authorize_ingestion, runtime_adapters, partner_destinations)
     add_service_lifecycle_preview(app, store, contract_diff, authorize_report)
     return app

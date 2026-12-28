@@ -9,7 +9,7 @@ from typing import Iterable, Iterator
 from uuid import UUID
 
 from .contract_diff import ResponseKey
-from .migrate import apply_migrations
+from .migrate import MIGRATIONS, apply_migrations
 from .models import (
     AffectedClassification, ConsumerEvidencePage, ConsumerEvidenceSnapshot, Evidence,
     FieldEvidenceEvent, HistoricalImpactReport, InteractionObservation, ReportMetadata, ReportPage,
@@ -44,9 +44,12 @@ class EvidenceStore:
         # Give the existing writers a short-lived store sharing a single transaction.
         with self._connection() as connection:
             self._lock_service_write(connection, "console:provision")
-            scoped = EvidenceStore(self.path, self.database_url)
-            scoped._bound = connection
-            yield scoped
+            yield self.bound(connection)
+
+    def bound(self, connection) -> "EvidenceStore":
+        scoped = EvidenceStore(self.path, self.database_url)
+        scoped._bound = connection
+        return scoped
 
     @contextmanager
     def _connection(self):
@@ -66,6 +69,12 @@ class EvidenceStore:
         if self.database_url:
             sql = sql.replace("?", "%s")
         return connection.execute(sql, parameters)
+
+    def schema_ready(self) -> bool:
+        """Check the migration ledger without running migrations or reading customer data."""
+        with self._connection() as connection:
+            rows = connection.execute("SELECT revision FROM schema_migrations ORDER BY revision")
+            return [row[0] for row in rows] == list(range(1, len(MIGRATIONS) + 1))
 
     def initialize(self) -> int:
         if not self.database_url:
@@ -384,7 +393,7 @@ class EvidenceStore:
                         service_id, report_id, analyzed_at, schema_version, metadata_json, report_json
                    ) VALUES (?, ?, ?, ?, ?, ?)""",
                 (service_id, report_id, utc_timestamp(report.analyzed_at), report.schema_version,
-                 report.model_dump_json(exclude={"findings"}), report.model_dump_json()),
+                 report.model_dump_json(exclude={"findings", "compatibility_rules", "operations"}), report.model_dump_json()),
             )
             rows = (
                 (service_id, report_id, change_id, consumer.consumer_id, consumer.classification,

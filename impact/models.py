@@ -165,7 +165,43 @@ ApiVersion = Annotated[str, Field(pattern=r"^[A-Za-z0-9_.+-]{1,80}$")]
 FailureKind = Literal["timeout", "connection", "application"]
 
 
+ContentDigest = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
+
+
+class DependencyCall(StrictModel):
+    # Operator-assigned label, never the target URL.
+    alias: OpaqueId
+    status_code: int | None = Field(default=None, strict=True, ge=100, le=599)
+    duration_ms: float = Field(strict=True, ge=0, le=86_400_000, allow_inf_nan=False)
+    error: Literal["connection", "timeout"] | None = None
+
+    @model_validator(mode="after")
+    def one_result(self):
+        if (self.error is None) == (self.status_code is None):
+            raise ValueError("Provide an HTTP result or a transport failure.")
+        return self
+
+
+class RuntimeDiagnostics(StrictModel):
+    framework: Literal["express", "fastify", "node"]
+    route_source: Literal["template", "unmatched", "unsupported"]
+    exception: Literal["TypeError", "RangeError", "ReferenceError", "SyntaxError", "Error"] | None = None
+    fingerprint: ContentDigest | None = None
+    dependencies: list[DependencyCall] = Field(default_factory=list, max_length=8)
+    omitted_calls: int = Field(default=0, strict=True, ge=0, le=65535)
+    tracking: bool = Field(default=False, strict=True)
+
+    @model_validator(mode="after")
+    def valid_context(self):
+        if bool(self.fingerprint) != bool(self.exception):
+            raise ValueError("Exception grouping needs both type and fingerprint.")
+        if not self.tracking and (self.dependencies or self.omitted_calls):
+            raise ValueError("Dependency capture must be declared.")
+        return self
+
+
 class RuntimeEvent(StrictModel):
+    diagnostics: RuntimeDiagnostics | None = None
     event_id: UUID
     service_id: OpaqueId | None = None
     environment: Environment
@@ -245,7 +281,7 @@ class V2Model(StrictModel):
     model_config = ConfigDict(strict=True)
 
 
-ContentDigest = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
+
 GitSHA = Annotated[str, Field(pattern=r"^(?:[a-f0-9]{40}|[a-f0-9]{64})$")]
 EvidenceClassification = Literal["confirmed_dependency", "observed_in_response", "observed_in_request", "unknown", "not_observed"]
 Freshness = Literal["fresh", "stale", "missing"]
@@ -272,6 +308,7 @@ class NormalizedChange(V2Model):
         "request_body_required_changed", "request_body_removed", "request_body_added",
         "property_removed", "property_added", "type_changed", "required_changed", "nullable_changed",
         "schema_added", "schema_removed", "enum_changed", "array_items_changed", "composition_changed",
+        "parameter_required", "max_length_changed", "minimum_changed", "compatibility_rule",
     ]
     severity: Literal["breaking", "potentially_breaking", "non_breaking"]
     breaking: bool
@@ -339,7 +376,17 @@ class ReportFinding(V2Model):
     field_evidence: "FindingFieldEvidence | None" = Field(default=None, exclude_if=lambda value: value is None)
 
 
+class ReviewCounts(V2Model):
+    request_senders: int
+    response_recipients: int
+    confirmed_consumers: int
+    evidence_gaps: int
+
+
 class ReportMetadata(V2Model):
+    analysis_status: Literal["partial", "complete", "unassessed"] = "unassessed"
+    analysis_gaps: list[str] = Field(default_factory=list)
+    review_counts: ReviewCounts | None = None
     report_id: UUID
     service_id: OpaqueId
     schema_version: Literal[2] = 2
@@ -362,6 +409,8 @@ class ReportMetadata(V2Model):
 
 
 class HistoricalImpactReport(ReportMetadata):
+    compatibility_rules: dict[str, list[str]] = Field(default_factory=dict)
+    operations: list[tuple[Method, Route, int]] = Field(default_factory=list)
     findings: list[ReportFinding]
 
 

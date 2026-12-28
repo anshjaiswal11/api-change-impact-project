@@ -1,4 +1,27 @@
-# API Change Impact
+# SpecFerry · API Change Impact
+
+The [homepage](https://api-impact-console.vercel.app/) explains change impact with a sample report. [Explore the demo](https://api-impact-console.vercel.app/app) without credentials or [choose an integration](https://api-impact-console.vercel.app/#integrations). Use the [separate staging environment](https://api-change-impact-staging.vercel.app/) for test data.
+
+The dashboard is at `/app`. Link to `/app#login`, `/app#signup` or `/app#setup=` followed by `node`, `fastapi`, `github` or `openapi`. Setup links open the live API view after authentication. The legacy file launcher and private report links at `/#connect` and `/#review=…` still work. Enable `API_IMPACT_SELF_SERVICE=1` for workspace creation. File-only deployments still require an existing workspace file.
+
+## Node.js quick start · 0.10.0
+
+Choose [Set up Node.js](https://api-impact-console.vercel.app/app#setup=node) and create a workspace or sign in. Copy the server variables, store the ingestion key in your secret manager and install the hosted package. You can begin without a GitHub repository or an OpenAPI document.
+
+```sh
+npm install https://api-impact-console.vercel.app/console/specferry-node.tgz
+```
+
+```js
+const { monitor } = require('@specferry/node');
+const sf = monitor(app); // before registering Express or Fastify routes
+```
+
+Restart the application, call a route, then refresh **Investigate**. Keep the workspace, host and ingestion key in the same environment. [Node setup and privacy limits](integrations/express/README.md) · [Failure analysis and database upgrade](docs/investigations.md)
+
+[Free release review backend · setup, API calls, migration and verification](docs/specferry.md)
+
+Version 0.9.0 brings proposed request checks into the customer's FastAPI process. A release owner can follow a GitHub advisory into a private partner report, assign migrations, review client tests and compare 400 and 422 rates after deployment. The technical and business APIs remain available. No subscription or payment is required.
 
 > **For recruiters:** Know which customer integrations an API change could break — before you ship it. Compares OpenAPI specs, joins findings to usage evidence, and reports impact on GitHub pull requests.
 
@@ -17,10 +40,10 @@ The hosted backend source is at the repository root. The separate [live Orders d
 
 ## Get your first impact report
 
-1. Create a workspace at the [hosted console](https://api-impact-console.vercel.app/). Leave sample data unchecked. No workspace file is required.
+1. Open [GitHub setup](https://api-impact-console.vercel.app/app#setup=github) and create a workspace. No workspace file is required.
 2. Choose **Connect GitHub**, install the app on selected repositories, then authorize it on GitHub. If already installed, choose **Use existing installation**.
 3. Select the repository, check the OpenAPI JSON path and supply a public API URL or an open PR number. Choose **Enable automatic comments & get report**. No personal token, repository secrets or workflow file is needed.
-4. Open a same-repository PR. The app posts an aggregate advisory and updates it on new commits. Use **History** for the private findings. **Compare manually** remains available for one-off uploads.
+4. Open a same-repository PR. The app posts an aggregate advisory and updates it on new commits. Use **Release reviews** for the private findings. **Compare manually** remains available for one-off uploads.
 5. Open **Set up FastAPI or Express** for the collector kit. Deploy the instrumented route, make an authenticated request and rerun the PR to include observed traffic. Without telemetry the impact is unknown.
 
 The [console guide](docs/console.md) covers access, evidence interpretation, privacy and pilot limits. For an isolated example, check **Start with sample data** at signup.
@@ -72,7 +95,7 @@ Newly issued services use persistent PostgreSQL credentials in the hosted backen
 
 Open a pull request that removes a response field or changes its type. The action compares the current target revision with GitHub's test merge and verifies its parent commits. It writes one advisory comment per service and updates that comment when the PR changes. The comment shows confirmed dependencies, accounts observed receiving the field, and accounts with unknown dependency. It shows opaque account IDs for private, same-repository PRs and counts for public, internal, and fork PRs. Use **Actions → API customer impact → Run workflow** with an open PR number to refresh after new evidence arrives or the target branch advances. [GitHub test merge behavior](https://docs.github.com/en/rest/pulls/pulls#get-a-pull-request) · [GitHub PR comments](https://docs.github.com/en/rest/issues/comments)
 
-The workflow runs code from the trusted workflow revision. It fetches the test merge into a temporary bare Git repository and reads only the configured OpenAPI file as JSON data. It needs repository contents read and pull requests write. Automatic runs in this repository start once a backend URL or service ID is set. Manual runs validate the full configuration. Customer impact remains advisory. A missing or stale merge preview produces an unavailable report for the analyzed revision. Reviewers can identify that revision from the base and head SHAs in the comment. [GitHub workflow security guidance](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target)
+The repository workflow checks out the default branch at the PR base SHA. It fetches the test merge into a temporary bare Git repository and reads only the configured OpenAPI file as JSON data. It needs repository contents read and pull requests write. Automatic runs require a same-repository PR into the default branch and a configured backend URL or service ID. Run the workflow manually from the default branch to review an external contribution. Manual runs validate the full configuration. Customer impact remains advisory. A missing or stale merge preview produces an unavailable report for the analyzed revision. Reviewers can identify that revision from the base and head SHAs in the comment.
 
 ## Run locally
 

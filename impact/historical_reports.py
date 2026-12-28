@@ -11,7 +11,8 @@ from .models import (
     ConsumerEvidenceSnapshot, ConsumerImpactDelta, Direction, FindingDelta, FindingFieldEvidence, HistoricalImpactReport,
     NormalizedChange, ReportAnalysisRequest, ReportComparison, ReportFinding,
 )
-from .normalization import normalize
+from .normalization import normalize, operations
+from .models import ReviewCounts
 from .store import EvidenceStore
 
 
@@ -52,11 +53,30 @@ def create_report(
     window = evidence_window(request.as_of or analyzed_at, request.lookback_days, request.freshness_days)
     environment = request.environment or ("production" if request.field_level else None)
     raw, baseline_digest, candidate_digest = diff.structured_diff(request.baseline, request.candidate, validate=True)
-    changes = normalize(raw, request.baseline, request.candidate)
+    gaps, rules = [], {}
+    changes = normalize(raw, request.baseline, request.candidate, gaps=gaps, rules=rules)
     findings, consumers, total_known, observed_consumers, last_ingestion = _join_evidence(
         store, service_id, changes, window, environment,
     )
+    senders, recipients, confirmed = set(), set(), set()
+    evidence_gaps = 0
+    for finding in findings:
+        if not finding.change.breaking:
+            continue
+        field = finding.field_evidence
+        if not field or not field.captured_interactions or field.captured_interactions < field.endpoint_interactions:
+            evidence_gaps += 1
+        for row in consumers[finding.change.change_id]:
+            if row.field_observations_in_window:
+                group = senders if finding.change.schema_location == "request" else recipients
+                group.add(row.consumer_id)
+            if row.classification == "confirmed_dependency":
+                confirmed.add(row.consumer_id)
     report = HistoricalImpactReport(
+        analysis_status="partial" if gaps else "complete", analysis_gaps=gaps, compatibility_rules=rules,
+        operations=operations(request.baseline)[:500],
+        review_counts=ReviewCounts(request_senders=len(senders), response_recipients=len(recipients),
+                                   confirmed_consumers=len(confirmed), evidence_gaps=evidence_gaps),
         report_id=uuid4(), service_id=service_id, analyzed_at=analyzed_at,
         window_start=window.start, window_end=window.end, freshness_days=window.freshness_days,
         baseline_digest=baseline_digest, candidate_digest=candidate_digest,

@@ -117,15 +117,17 @@ class Repository:
     def request(self, path: str, **kwargs) -> dict:
         return _request("/repos/" + self.name + path, self.token, **kwargs)
 
-    def revision(self, pull: int | None) -> tuple[str, str | None]:
+    def revision(self, pull: int | None, *, merged: bool = False) -> tuple[str, str | None]:
         if pull is None:
             branch = self.request("")["default_branch"]
             head, base = self.request("/commits/" + quote(branch, safe=""))["sha"], None
         else:
             pr = self.request(f"/pulls/{pull}")
-            if pr["state"] != "open" or any((pr[k].get("repo") or {}).get("id") != self.id for k in ("base", "head")):
-                raise HTTPException(409, "Choose an open pull request from this repository.")
-            head, base = pr["head"]["sha"], pr["base"]["sha"]
+            valid = pr["state"] == "closed" and pr.get("merged") is True if merged else pr["state"] == "open"
+            if not valid or any((pr[k].get("repo") or {}).get("id") != self.id for k in ("base", "head")):
+                raise HTTPException(409, "Verify the pull request state and repository.")
+            head = pr.get("merge_commit_sha") or "" if merged else pr["head"]["sha"]
+            base = pr["base"]["sha"]
         if not re.fullmatch("[a-f0-9]{40}", head) or (pull and not re.fullmatch("[a-f0-9]{40}", base)):
             raise HTTPException(502, "Invalid GitHub commit.")
         return head, base

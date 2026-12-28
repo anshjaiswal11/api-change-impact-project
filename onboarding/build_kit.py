@@ -1,4 +1,8 @@
 import argparse
+import gzip
+import json
+import tarfile
+from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
@@ -16,8 +20,27 @@ SOURCES = {
     "collector/pyproject.toml": "onboarding/collector-pyproject.toml",
     "collector/api_impact_collector/__init__.py": "impact/__init__.py",
     "collector/api_impact_collector/collector.py": "impact/collector.py",
+    "collector/api_impact_collector/shadow.py": "impact/shadow.py",
     "collector/api_impact_collector/models.py": "impact/models.py",
 }
+
+
+@lru_cache(maxsize=1)
+def node_archive() -> bytes:
+    """Build a deterministic npm tarball exclusively from shipped runtime files."""
+    folder = ROOT / "integrations/express"
+    manifest = json.loads((folder / "package.json").read_bytes())
+    manifest.pop("devDependencies", None)
+    manifest.pop("scripts", None)
+    output = BytesIO()
+    with tarfile.open(fileobj=output, mode="w") as archive:
+        for name in ("package.json", "index.js", "index.d.ts", "review.js", "apiImpact.js", "README.md"):
+            data = (json.dumps(manifest).encode() if name == "package.json"
+                    else (folder / name).read_bytes().replace(b"\r\n", b"\n"))
+            entry = tarfile.TarInfo("package/" + name)
+            entry.size = len(data)
+            archive.addfile(entry, BytesIO(data))
+    return gzip.compress(output.getvalue(), mtime=0)
 
 
 def collector_archive() -> bytes:
