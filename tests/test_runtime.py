@@ -257,7 +257,8 @@ def test_ingestion_quota_and_long_objective_window(api, database, monkeypatch):
         # Generate a long analytical window in SQL, independently of collector performance.
         store._execute(conn, """WITH RECURSIVE series(i) AS (
             SELECT 1 UNION ALL SELECT i + 1 FROM series WHERE i < 100001
-        ) INSERT INTO runtime_events
+        ) INSERT INTO runtime_events (service_id, event_id, environment, observed_at, method, path_template,
+                                      api_version, consumer_id, status_code, duration_ms, error, sample_rate)
         SELECT 'orders', CAST(i AS TEXT), 'production', ?, 'GET', '/orders', NULL, NULL,
             CASE WHEN i <= 10 THEN 500 ELSE 200 END, i, NULL, 1.0 FROM series""",
             ((fixed - timedelta(hours=2)).isoformat(),))

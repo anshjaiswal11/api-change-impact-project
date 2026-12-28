@@ -1,5 +1,20 @@
 # SpecFerry · API Change Impact
 
+## Node.js quick start · 0.10.0
+
+In [staging](https://api-change-impact-staging.vercel.app/) create a workspace and select **Investigate**. Copy the server variables, store the ingestion key in your secret manager and install the hosted package. You can begin without a GitHub repository or an OpenAPI document.
+
+```sh
+npm install https://api-change-impact-staging.vercel.app/console/specferry-node.tgz
+```
+
+```js
+const { monitor } = require('@specferry/node');
+const sf = monitor(app); // before registering Express or Fastify routes
+```
+
+Restart the application, call a route, then refresh **Investigate**. Use a test environment for staging. [Node setup and privacy limits](integrations/express/README.md) · [Failure analysis and database upgrade](docs/investigations.md)
+
 [Free release review backend · setup, API calls, migration and verification](docs/specferry.md)
 
 Version 0.9.0 brings proposed request checks into the customer's FastAPI process. A release owner can follow a GitHub advisory into a private partner report, assign migrations, review client tests and compare 400 and 422 rates after deployment. The technical and business APIs remain available. No subscription or payment is required.

@@ -15,6 +15,7 @@ from .runtime_models import (
     Resolve, Review, Scope, SECONDS, Window,
 )
 from .runtime_store import RuntimeStore
+from .investigations import investigate, observed_contract
 
 
 def utcnow():
@@ -64,6 +65,21 @@ def add_runtime_routes(router: APIRouter, evidence, role, admin, adapters=None) 
     @api.get("/metrics/customers")
     def customers(tenant_id: OpaqueId, query: Filters) -> dict:
         return metrics(tenant_id, query.model_copy(update={"group_by": "customer"}))
+
+    def investigation(tenant_id, query, build):
+        now = utcnow()
+        if query.end and query.end > now:
+            raise BusinessLimit("The measurement window cannot end in the future.")
+        with store.session(tenant_id, query) as session:
+            return build(session, query, query.end or now)
+
+    @api.get("/investigations")
+    def problems(tenant_id: OpaqueId, query: Filters) -> dict:
+        return investigation(tenant_id, query, investigate)
+
+    @api.get("/observed-openapi")
+    def inventory(tenant_id: OpaqueId, query: Filters) -> dict:
+        return investigation(tenant_id, query, observed_contract)
 
     @api.get("/dashboard")
     def dashboard(tenant_id: OpaqueId, target: Target, window: Window | None = None) -> dict:

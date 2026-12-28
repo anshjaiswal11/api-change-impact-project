@@ -1,5 +1,10 @@
 const { createHmac, randomUUID, timingSafeEqual } = require('node:crypto');
-const { waitUntil } = require('@vercel/functions');
+// Keep the standalone middleware usable on ordinary Node servers.
+let waitUntil = () => {};
+try { ({ waitUntil } = require('@vercel/functions')); }
+catch (error) {
+  if (error.code !== 'MODULE_NOT_FOUND' || !error.message.startsWith("Cannot find module '@vercel/functions'")) throw error;
+}
 
 const evidenceOrigin = 'https://api-change-impact.vercel.app';
 const blocked = new Set([
@@ -88,8 +93,7 @@ function observeJson(path, fields, identity) {
   };
 }
 
-function pseudonymousAccount(request, accountId, bounded = false) {
-  const key = process.env.API_IMPACT_IDENTITY_KEY;
+function pseudonymousAccount(request, accountId, bounded = false, key = process.env.API_IMPACT_IDENTITY_KEY) {
   const account = accountId(request);
   if (!key || !account || (bounded && (typeof account !== 'string' || account.length > 1024))) return undefined;
   return 'acct_' + createHmac('sha256', key).update(account).digest('hex').slice(0, 40);
@@ -310,3 +314,7 @@ function observeRuntime({
 }
 
 module.exports = { observeAccountJson, observeProbeJson, observeInteractionJson, observeRuntime };
+// Shared implementation for the packaged automatic collector and the standalone kit.
+Object.defineProperty(module.exports, 'internal', { value: {
+  sendBatch, waitUntil, pseudonymousAccount, compile, fieldMatches,
+} });

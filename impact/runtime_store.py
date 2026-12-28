@@ -4,7 +4,7 @@ from hashlib import sha256
 from typing import NamedTuple
 
 from .business_store import BusinessConflict, BusinessLimit, BusinessNotFound, BusinessStore
-from .models import RuntimeEvent, utc_timestamp
+from .models import RuntimeDiagnostics, RuntimeEvent, utc_timestamp
 from .runtime_models import Alert, Anomaly, Delivery, Deployment, Incident, MetricsQuery, Policy, Scope
 
 
@@ -23,10 +23,15 @@ class Sample(NamedTuple):
     duration: float
     error: str | None
     sampling: float
+    diagnostics: RuntimeDiagnostics | None = None
 
     @property
     def failed(self) -> bool:
         return self.error is not None or self.status is None or self.status >= 400
+
+    @property
+    def diagnostics_route_known(self) -> bool:
+        return self.diagnostics is None or self.diagnostics.route_source == "template"
 
     @property
     def endpoint(self) -> str:
@@ -49,7 +54,8 @@ class RuntimeStore(BusinessStore):
                 raise BusinessLimit("Invalid telemetry service or future timestamp.")
             key = str(event.event_id)
             values = (event.environment, utc_timestamp(event.observed_at), event.method, event.path_template,
-                      event.api_version, event.consumer_id, event.status_code, event.duration_ms, event.error, event.sample_rate)
+                      event.api_version, event.consumer_id, event.status_code, event.duration_ms, event.error, event.sample_rate,
+                      event.diagnostics.model_dump_json() if event.diagnostics else None)
             if rows.setdefault(key, values) != values:
                 raise BusinessConflict("Telemetry ID was reused with different metadata.")
         with self.evidence._connection() as conn:
@@ -72,12 +78,14 @@ class RuntimeStore(BusinessStore):
                     raise BusinessConflict("Telemetry predates retention.")
             placeholders = ",".join("?" for _ in rows)
             existing = self._execute(conn, f"""SELECT event_id, environment, observed_at, method, path_template,
-                api_version, consumer_id, status_code, duration_ms, error, sample_rate FROM runtime_events
+                api_version, consumer_id, status_code, duration_ms, error, sample_rate, diagnostics_json FROM runtime_events
                 WHERE service_id = ? AND event_id IN ({placeholders})""", (service, *rows))
             for key, *prior in existing:
                 if rows.pop(key) != tuple(prior):
                     raise BusinessConflict("Telemetry ID was reused with different metadata.")
-            sql = "INSERT INTO runtime_events VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            sql = """INSERT INTO runtime_events (service_id, event_id, environment, observed_at, method, path_template,
+                api_version, consumer_id, status_code, duration_ms, error, sample_rate, diagnostics_json)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"""
             with closing(conn.cursor()) as cur:
                 cur.executemany(sql.replace("?", "%s") if self.evidence.database_url else sql,
                                 [(service, key, *row) for key, row in rows.items()])
@@ -154,10 +162,12 @@ class RuntimeSession:
                    MIN(sample_rate), MAX(sample_rate), MIN(observed_at), MAX(observed_at)
             FROM ordered""", (*self.scope[1:], self.since(start), utc_timestamp(end))).fetchone()
 
-    def samples(self, start: datetime, end: datetime, query: MetricsQuery | None = None) -> list[Sample]:
+    def samples(self, start: datetime, end: datetime, query: MetricsQuery | None = None,
+                *, diagnostics: bool = False) -> list[Sample]:
         params = [*self.scope, self.since(start), utc_timestamp(end)]
-        sql = """SELECT e.observed_at, e.method, e.path_template, e.api_version, e.consumer_id, m.customer_id,
-                    e.status_code, e.duration_ms, e.error, e.sample_rate
+        detail = "e.diagnostics_json" if diagnostics else "NULL"
+        sql = f"""SELECT e.observed_at, e.method, e.path_template, e.api_version, e.consumer_id, m.customer_id,
+                    e.status_code, e.duration_ms, e.error, e.sample_rate, {detail}
                  FROM runtime_events e LEFT JOIN business_consumer_mappings m
                  ON m.tenant_id = ? AND m.service_id = e.service_id AND m.environment = e.environment
                     AND m.consumer_id = e.consumer_id
@@ -170,9 +180,15 @@ class RuntimeSession:
                     sql += f" AND {prefix}.{column} = ?"
                     params.append(value)
         samples = []
+        details_bytes = 0
         for at, *values in self.store.evidence._stream(self.conn, sql + " LIMIT 100001", tuple(params)):
             if len(samples) == 100000:
                 raise BusinessLimit("Narrow the runtime query to 100,000 observations or fewer.")
+            if values[-1]:
+                details_bytes += len(values[-1])
+                if details_bytes > 32 * 1024 * 1024:
+                    raise BusinessLimit("Narrow diagnostics to 32 MiB or less.")
+                values[-1] = RuntimeDiagnostics.model_validate_json(values[-1])
             samples.append(Sample(datetime.fromisoformat(at), *values))
         return samples
 

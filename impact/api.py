@@ -154,7 +154,7 @@ def create_app(
 
     app = FastAPI(
         title="SpecFerry · API Change Impact",
-        version="0.9.0",
+        version="0.10.0",
         description="Join OpenAPI changes with service-scoped request, response, and dependency evidence.",
         lifespan=lifespan,
     )
@@ -239,6 +239,14 @@ def create_app(
                                        "object-src 'none'; form-action 'none'; connect-src 'self' https://api.github.com",
             "Referrer-Policy": "no-referrer", "Cache-Control": "no-store",
             "X-Content-Type-Options": "nosniff",
+        })
+
+    @app.get("/console/specferry-node.tgz", include_in_schema=False)
+    def node_package():
+        from onboarding.build_kit import node_archive
+        return Response(content=node_archive(), media_type="application/gzip", headers={
+            "Content-Disposition": 'attachment; filename="specferry-node.tgz"',
+            "Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff",
         })
 
     @app.get("/console/collectors.zip", include_in_schema=False)

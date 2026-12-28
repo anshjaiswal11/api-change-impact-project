@@ -6,6 +6,7 @@ import {environment, selectEnvironment, tenant, service, serviceId, runtime, sco
 
 const $ = id => document.getElementById(id);
 const paths = {
+  Investigate:'M10 3a7 7 0 1 0 0 14 7 7 0 1 0 0-14 M15 15l6 6 M5 10h3l1-3 2 6 1-3h3',
   Traffic:'M4 5h5v5H4z M15 14h5v5h-5z M9 7h6a3 3 0 0 1 3 3v4 M6 10v4a3 3 0 0 0 3 3h6',
   Layers:'M12 2 2 7l10 5 10-5z M2 12l10 5 10-5 M2 17l10 5 10-5',
   Package:'M3 7l9-5 9 5v10l-9 5-9-5z M3 7l9 5 9-5 M12 12v10 M7 5l9 5',
@@ -40,8 +41,8 @@ $('run').insertAdjacentHTML('afterbegin', icon('Play'));
 $('refresh').innerHTML=icon('Refresh');
 const nav = document.querySelector('nav');
 const labels={Traffic:'Traffic flow',History:'Release reviews',Workspace:'Settings',Connect:'Integrations',Contracts:'API contracts'};
-const groups={Overview:'Workspace',Contracts:'Change impact',Incidents:'Monitoring',Connect:'Manage'};
-const pages=['Overview','Traffic','Customers','Contracts','History','Incidents','Alerts','Connect','Workspace'];
+const groups={Overview:'Workspace',Contracts:'Change impact',Investigate:'Monitoring',Connect:'Manage'};
+const pages=['Overview','Traffic','Customers','Contracts','History','Investigate','Incidents','Alerts','Connect','Workspace'];
 nav.innerHTML=pages.map(name=>(groups[name]?`<h3>${groups[name]}</h3>`:'')+`<button data-page="${name}">${icon(name)}${labels[name]||name}</button>`).join('');
 const esc = value => String(value ?? '—').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const pct = value => value == null ? '—' : (value*100).toFixed(1)+'%';
@@ -357,7 +358,95 @@ function sampleReport(index){
     table(['Sample account','Evidence','Next step'],ids.map((id,i)=>[esc(names[id]),tag(count?(index?'Request observed':i?'Field received':'Confirmed dependency'):'No breaking change'),count?'Review client':'Review contract']))+
     '<div class="pad">This illustrative snapshot uses sample data. Receiving a field alone does not establish dependency.</div>',tag(state,count?'red':'green'));
 }
+const npmInstall=()=>`npm install ${location.origin}/console/specferry-node.tgz`;
+function setupNode(open=false){
+  const env=`API_IMPACT_URL=${location.origin}
+API_IMPACT_SERVICE_ID=${serviceId}
+API_IMPACT_ENVIRONMENT=${environment}
+API_IMPACT_INGEST_TOKEN=<paste ingestion key in your server secrets>`;
+  return card('Connect a Node.js API',`<div class="pad connect">
+    <p>Detect served Express and Fastify routes without listing endpoints or uploading a contract.</p>
+    <div class="row"><pre>${esc(npmInstall())}</pre>${action('Copy command','node:install')}</div>
+    ${preview? action('Create workspace','join'):`<details ${open?'open':''}><summary>Configure your server · ${esc(environment)}</summary>
+    <p>Set the following environment variables in your deployment. Only the scoped ingestion key belongs on the API server.</p>
+    <pre>${esc(env)}</pre>${action('Copy ingestion key','copy')}
+    <p>Initialize immediately after creating your app, before registering routes or plugins.</p>
+    <pre>const { monitor } = require('@specferry/node');
+const sf = monitor(app);</pre>
+    <p>Restart and call an endpoint, then refresh this page. Add <code>app.use(sf.errors)</code> after Express routes and before your error handler for grouped exceptions. Fastify captures them automatically.</p>
+    <details><summary>Identify customers and upstream APIs</summary>
+    <p>Replace the monitor call above. Choose an authenticated opaque ID, then link it in Customers. Only approved destination aliases leave your server.</p>
+    <pre>const sf = monitor(app, {
+  consumerId: req =&gt; req.auth?.opaqueConsumerId,
+  apiVersion: process.env.API_IMPACT_VERSION,
+  dependencies: { carrier: 'https://carrier.example.com' }
+});</pre></details></details>`}
+    </div>`,tag('Node 20+','green'));
+}
+
+let investigationOffset=0, investigationVersion='';
+function investigationQuery(){
+  return '&window='+$('window').value+(investigationVersion?'&api_version='+encodeURIComponent(investigationVersion):'');
+}
+async function investigate(){
+  const r=await rt('/investigations',undefined,undefined,investigationQuery()+'&offset='+investigationOffset);
+  const {coverage:c,activation:a}=r;
+  const customers=item=>item.accounts.map(k=>esc(names[k]||k)).join(', ')+(item.affected_accounts>20?' …':'')||'—';
+  const problems=r.problems.map(p=>[
+    esc(p.operation)+'<br>'+tag(p.api_version||'Unversioned'),
+    tag(p.exception||p.category,'red')+(p.fingerprint?`<br><code title="${esc(p.fingerprint)}">${esc(p.fingerprint.slice(0,10))}</code>`:''),
+    num(p.failures)+' / '+num(p.requests), num(p.previous_failures)+' / '+num(p.previous_requests),customers(p),
+    p.consumers_with_later_success,p.consumers_without_later_success,p.unattributed_failures,time(p.last_seen)]);
+  const deps=r.dependencies.map(d=>[esc(d.operation)+'<br>'+tag(d.api_version||'Unversioned'),esc(d.dependency),
+    d.failed_calls+' / '+d.calls,d.co_failures+' / '+d.with_errors,
+    d.failed_without_errors+' / '+d.without_errors,d.incomplete_requests,customers(d),
+    tag(d.sufficient_samples?'Enough samples':'Small sample',d.sufficient_samples?'green':'amber')]);
+  const ops=r.operations.map(o=>[esc(o.operation),tag(o.state),num(o.requests),num(o.previous_requests),
+    o.customers,o.failed,ms(o.p95_ms),o.error_rate_change==null?'—':(o.error_rate_change*100).toFixed(2)+' pp',
+    esc(Object.entries(o.status_codes).map(([k,v])=>k+' × '+v).join(' · ')||'—')]);
+  const tools=`<div class="row card pad connect">
+    <label>API version<input id="investigationVersion" maxlength="80" value="${esc(investigationVersion)}" placeholder="All versions"></label>
+    <div class="actions">${action('Apply','node:filter')}${action('Clear','node:clear')}${action('Download OpenAPI draft','node:draft')}</div></div>`;
+  return heading('Investigate','Trace API failures to customer accounts and compare the preceding period.')+
+    (c.requests?'':setupNode(true))+tools+
+    card('Integration health',`<div class="pad stack"><div class="row">
+      <span>${num(c.requests)} requests · ${num(c.mapped)} mapped · ${num(c.templates)} with a route template</span>
+      ${tag(c.requests?'Traffic observed':'No observations',c.requests?'green':'amber')}</div>
+      <p>${a.with_success} of ${a.identified} identified consumers received a 2xx. Median delay from first observation to first success in this window was ${a.median_seconds_to_success==null?'unavailable':a.median_seconds_to_success.toFixed(1)+' s'}.</p>
+      <p>${a.auth_failures} responses with 401 or 403 · ${a.validation_responses} with 400 or 422 · ${c.sampled} sampled requests · ${c.omitted_calls} incomplete upstream calls.</p></div>`)+
+    card('Failure groups',table(['Operation','Issue','Failures','Previous','Customers','Later 2xx','No later 2xx','Anonymous','Last seen'],problems,'No failure groups on this page.')+
+      '<p class="pad small">A later 2xx must come from the same consumer, route and version. It does not prove a fix. Anonymous failures cannot be matched.</p>',tag(r.total_problems+' groups'))+
+    card('Upstream dependencies',table(['Operation','Upstream','Failed calls','API failures with upstream error','Without upstream error','Incomplete','Customers','Coverage'],deps,
+      c.dependencies_enabled?'No matching calls on this page.':'Configure approved aliases to correlate outbound calls.')+
+      '<p class="pad small">Multiple attempts count once per request and dependency. Shared timing is not proof of cause.</p>')+
+    card('Endpoint inventory',table(['Operation','Activity','Requests','Previous','Customers','Failures','P95','Error change','HTTP statuses'],ops,'No operations on this page.')+
+      '<p class="pad small">The draft includes observed templates and statuses only. Review parameters and complete the schemas before use.</p>',tag(r.total_operations+' operations'))+
+    `<div class="row"><span>${time(r.start)} – ${time(r.end)} · Page ${1+investigationOffset/25}</span><div class="controls">
+      ${investigationOffset?action('Previous','node:page',investigationOffset-25):''}
+      ${r.next_offset!=null?action('Next','node:page',r.next_offset):''}</div></div>`+(c.requests?setupNode():'');
+}
+async function nodeCommand(cmd,id){
+  if(cmd==='install'){await navigator.clipboard.writeText(npmInstall());notify('Install command copied.');return;}
+  if(preview)return;
+  if(cmd==='draft'){
+    const doc=await rt('/observed-openapi',undefined,undefined,investigationQuery());
+    if(!Object.keys(doc.paths).length)throw new Error('No supported routes observed in this window.');
+    const url=URL.createObjectURL(new Blob([JSON.stringify(doc,null,2)],{type:'application/json'}));
+    const a=document.createElement('a');a.href=url;a.download='observed-openapi.json';a.click();
+    setTimeout(()=>URL.revokeObjectURL(url),5000);
+    notify('Draft downloaded. '+doc['x-specferry-skipped-observations']+' observations were skipped.');return;
+  }
+  if(cmd!=='page'){
+    const version=cmd==='filter'?$('investigationVersion').value.trim():'';
+    if(version&&!/^[A-Za-z0-9_.+-]{1,80}$/.test(version))throw new Error('Enter a valid release version.');
+    investigationVersion=version;
+  }
+  investigationOffset=cmd==='page'?Number(id):0;
+  await load('Investigate');
+  window.scrollTo(0,0);
+}
 function samplePage(page){
+  if(page==='Investigate')return heading('Investigate','Create a workspace to investigate failure groups, recovery and external dependencies.')+setupNode();
   if(page==='History')return heading('Release reviews','Explore example changes or sign in to view private reports.')+changeList()+'<div id="detail"></div>';
   if(['Incidents','Alerts'].includes(page))return heading(page,'Sample workspace')+
     card('Recent '+page.toLowerCase(),table(['Operation','Signal','Status',''],[['GET /orders/{id}','Elevated response time',tag('Resolved','green'),action('View traffic','flow')]]));
@@ -497,7 +586,8 @@ async function load(page=current) {
     }
   }
   if(focus&&(!['Overview','Traffic'].includes(page)||!dashboard?.flow.links.some(l=>l[['customer','endpoint'][focus.side]]===focus.id)))focus=null;
-  const render={Traffic:traffic,Connect:live.render,Overview:overview,Customers:customers,Incidents:incidents,Alerts:alerts,Contracts:contracts,History:historyPage,Workspace:workspace};
+  if(current!==page){investigationOffset=0;investigationVersion='';}
+  const render={Investigate:investigate,Traffic:traffic,Connect:live.render,Overview:overview,Customers:customers,Incidents:incidents,Alerts:alerts,Contracts:contracts,History:historyPage,Workspace:workspace};
   const content=preview&&!['Overview','Traffic','Customers','Contracts'].includes(page)?samplePage(page):await render[page]();
   current=page;
   const toolbar=$('toolbar');
@@ -505,9 +595,13 @@ async function load(page=current) {
   view.before(toolbar);
   $('pageTitle').hidden=$('analyze').hidden=false;
   view.innerHTML=content;
-  if(page==='Connect'&&!preview)live.chooseRoute();
+  if(page==='Connect'&&!preview){
+    live.chooseRoute();
+    const head=view.querySelector('h1')?.parentElement;
+    if(head)head.insertAdjacentHTML('afterend','<div class="card pad row connect"><p>Start monitoring Express or Fastify without an OpenAPI file or GitHub repository.</p>'+action('Set up Node.js','page','Investigate')+'</div>');
+  }
   if($('metric'))$('metric').value=graph;
-  $('period').hidden=!runtimePage;
+  $('period').hidden=!runtimePage&&!(page==='Investigate'&&!preview);
   $('toolbar').hidden=!['Overview','Traffic'].includes(page);
   $('pageTitle').textContent=page==='Overview'?'API overview':'Traffic flow';
   $('pageName').textContent=labels[page]||page;
@@ -557,6 +651,7 @@ function showDetail(content) {
   $('detail').scrollIntoView({block:'nearest'});
 }
 async function command(cmd,id){
+  if(cmd.startsWith('node:'))return nodeCommand(cmd.slice(5),id);
   if(cmd==='join'||cmd==='login')return auth(cmd==='login');
   if(cmd==='example')return showDetail('<div id="example">'+sampleReport(Number(id))+'</div>');
   if(cmd==='page'||cmd==='flow'||cmd==='home'){
@@ -691,7 +786,7 @@ async function command(cmd,id){
   }
 }
 $('run').onclick=test;
-$('window').onchange=$('refresh').onclick=()=>work(()=>load());
+$('window').onchange=$('refresh').onclick=()=>work(()=>{investigationOffset=0;return load();});
 nav.onclick=e=>{
   const page=e.target.closest('[data-page]')?.dataset.page;
   if(page) work(async()=>{if(matchMedia('(max-width:850px)').matches)document.body.classList.remove('toggled');await load(page);window.scrollTo(0,0);});

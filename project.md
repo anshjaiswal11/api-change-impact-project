@@ -1,5 +1,9 @@
 # SpecFerry · API Change Impact
 
+## Node monitoring and investigations · 0.10.0
+
+The [Node package](integrations/express/README.md) discovers served routes and supports customer mapping, local validation and opt-in upstream observations. The [investigation workflow](docs/investigations.md) groups exceptions, checks for later customer success and creates an observed OpenAPI draft. Explicit field confirmation is still separate.
+
 ## First 30 days of backend engineering
 
 The [release review guide](docs/specferry.md) maps the engineering plan to working endpoints and tests. This free pilot supports a reviewed FastAPI operation, advisory GitHub reporting, local validation, partner ownership, approved notices and version-aware rollout checks. The graph and flow-tree interface is a separate pass. Pilot adoption still needs field verification.

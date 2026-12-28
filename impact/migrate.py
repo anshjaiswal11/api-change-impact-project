@@ -315,6 +315,7 @@ MIGRATIONS = (
         )""",
     ),
     RELEASE_REVIEWS,
+    ("ALTER TABLE runtime_events ADD COLUMN diagnostics_json TEXT",),
 )
 
 

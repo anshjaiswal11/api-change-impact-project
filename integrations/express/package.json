@@ -1,0 +1,27 @@
+{
+  "name": "@specferry/node",
+  "version": "0.10.0",
+  "description": "Route discovery and privacy-first customer impact for Node.js",
+  "type": "commonjs",
+  "main": "index.js",
+  "types": "index.d.ts",
+  "files": [
+    "index.js",
+    "apiImpact.js",
+    "review.js",
+    "index.d.ts",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test ../../tests/test_node_sdk.cjs"
+  },
+  "devDependencies": {
+    "express4": "npm:express@^4",
+    "express5": "npm:express@^5",
+    "fastify": "^5",
+    "typescript": "^5"
+  }
+}
