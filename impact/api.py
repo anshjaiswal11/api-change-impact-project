@@ -232,14 +232,21 @@ def create_app(
 
     console = Path(__file__).with_name("console")
 
-    @app.get("/", include_in_schema=False)
-    def dashboard_index():
-        return FileResponse(console / "index.html", headers={
+    def console_page(filename: str):
+        return FileResponse(console / filename, headers={
             "Content-Security-Policy": "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; "
                                        "object-src 'none'; form-action 'none'; connect-src 'self' https://api.github.com",
             "Referrer-Policy": "no-referrer", "Cache-Control": "no-store",
             "X-Content-Type-Options": "nosniff",
         })
+
+    @app.get("/", include_in_schema=False)
+    def landing_page():
+        return console_page("landing.html")
+
+    @app.get("/app", include_in_schema=False)
+    def dashboard_index():
+        return console_page("index.html")
 
     @app.get("/console/specferry-node.tgz", include_in_schema=False)
     def node_package():
@@ -257,7 +264,12 @@ def create_app(
 
     @app.get("/console/{asset}", include_in_schema=False)
     def dashboard_asset(asset: str):
-        if asset not in {"app.js", "style.css", "sandbox.js", "connect.js", "github.js", "visuals.js", "preview.js", "reviews.js"}:
+        if asset not in {
+            "app.js", "style.css", "sandbox.js", "connect.js", "github.js",
+            "visuals.js", "preview.js", "reviews.js", "landing.js", "landing.css",
+            "ferry780.webp", "ferry1600.webp", "dm.woff2", "news.woff2",
+            "dm-sans-license.txt", "newsreader-license.txt", "mark.svg",
+        }:
             raise HTTPException(status_code=404, detail="Asset not found.")
         return FileResponse(console / asset, headers={"Cache-Control": "no-cache"})
 

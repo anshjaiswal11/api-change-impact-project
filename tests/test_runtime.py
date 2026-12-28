@@ -85,7 +85,16 @@ def test_console_assets_and_timeline(api):
     index = api.get("/")
     assert index.status_code == 200 and "workspace" in index.text
     assert "frame-ancestors 'none'" in index.headers["content-security-policy"]
-    for asset in ("app.js", "style.css", "sandbox.js", "visuals.js", "preview.js", "reviews.js"):
+    assert "Ship API changes" in index.text and 'href="/app"' in index.text
+    for route in ("node", "fastapi", "github", "openapi"):
+        assert f'href="/app#setup={route}"' in index.text
+    app = api.get("/app")
+    assert app.status_code == 200 and 'id="auth"' in app.text
+    assert app.headers["content-security-policy"] == index.headers["content-security-policy"]
+    for asset in ("ferry1600.webp", "ferry780.webp", "mark.svg", "dm.woff2", "news.woff2"):
+        assert api.get("/console/" + asset).status_code == 200
+    for asset in ("app.js", "style.css", "sandbox.js", "visuals.js", "preview.js",
+                  "reviews.js", "landing.js", "landing.css"):
         page = api.get("/console/" + asset)
         assert page.status_code == 200
         assert ADMIN not in page.text and INGEST not in page.text

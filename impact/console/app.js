@@ -1,7 +1,15 @@
 import {grouped,stats,flow,plot} from './visuals.js';
 import {sampleNames,example,examples} from './preview.js';
 import {reviews,tree} from './reviews.js';
-import {connector} from './connect.js';
+import {connector,snippet} from './connect.js';
+
+const setup=location.hash.match(/^#setup=(node|fastapi|github|openapi)$/)?.[1];
+const setupOptions={
+  node:['Investigate','Install the Node.js monitor for Express or Fastify.'],
+  fastapi:['Connect','Configure the Python collector for your FastAPI routes.'],
+  github:['Connect','Connect a repository to review OpenAPI changes in pull requests.'],
+  openapi:['Contracts','Paste your baseline and candidate OpenAPI JSON to compare them.']
+};
 import {environment, selectEnvironment, tenant, service, serviceId, runtime, scope, simulate, spec, configure} from './sandbox.js';
 
 const $ = id => document.getElementById(id);
@@ -135,13 +143,15 @@ async function connect(data,creating=false) {
     preview=false;
     $('window').value='5m';
     const saved=!legacy && await live.restore();
-    mode(saved || keys.demo===false?'production':'sandbox');
+    mode(saved || keys.demo===false || (setup&&!legacy)?'production':'sandbox');
     $('logout').innerHTML=icon('Exit')+(legacy?'Disconnect':'Sign out');
     if(pending){
       draft=pending;
       pending=null;
       await load('Contracts');
       message='Review your drafts and select Analyze impact to save your report.';
+    }else if(setup&&!legacy&&environment==='production'){
+      await load(setupOptions[setup][0]);
     }else await load(environment==='production'?'Connect':'Overview');
   } catch(e) {keys=null; await startPreview(); auth(signingIn); throw e;}
   document.body.classList.remove('preview');
@@ -171,8 +181,9 @@ function toggleLogin(login) {
   signingIn=login;
   $('welcomeTitle').textContent=login?'Welcome back':'Create your workspace';
   $('intro').textContent=login?'Sign in to continue where you left off.':'See which customers an API change could affect. Connect your API and GitHub repository.';
+  if(setup)$('intro').textContent=setupOptions[setup][1];
   $('password').autocomplete=login?'current-password':'new-password';
-  $('demoChoice').hidden=login;
+  $('demoChoice').hidden=login||!!setup;
   $('enter').textContent=login?'Sign in →':'Create workspace →';
   $('question').textContent=login?'New to SpecFerry?':'Already have a workspace?';
   $('swap').textContent=login?'Create workspace':'Sign in';
@@ -200,7 +211,7 @@ $('auth').onsubmit=e=>{
     const res=await fetch('/v3/console/'+(creating?'workspaces':'login'),{
       method:'POST',headers:{'Content-Type':'application/json','X-Impact-Console':'1'},
       redirect:'error',cache:'no-store',signal:AbortSignal.timeout(50000),
-      body:JSON.stringify({handle,password,...(creating?{demo:$('demo').checked}:{})})
+      body:JSON.stringify({handle,password,...(creating?{demo:!setup&&$('demo').checked}:{})})
     });
     const data=await res.json().catch(()=>({}));
     if (!res.ok) throw new Error(typeof data.detail==='string'?data.detail:'Check your workspace name and password, then retry.');
@@ -245,12 +256,12 @@ $('credentials').onchange=e=>{openFile(e.target.files[0]);e.target.value='';};
 $('drop').ondragover=e=>{e.preventDefault();$('drop').classList.add('over');};
 $('drop').ondragleave=()=>$('drop').classList.remove('over');
 $('drop').ondrop=e=>{e.preventDefault();$('drop').classList.remove('over');openFile(e.dataTransfer.files[0]);};
-$('logout').onclick=()=>{keys=null;location.reload();};
+$('logout').onclick=()=>{keys=null;location.replace('/');};
 if (window.opener && location.hash==='#connect') {
   const source=window.opener;
   window.addEventListener('message',event=>{
     if (!keys && window.opener===source && event.source===source && event.origin==='null' && event.data?.workspace==='orders-sandbox') {
-      history.replaceState(null,'','/');
+      history.replaceState(null,'','/app');
       window.opener=null;
       work(()=>connect(event.data));
     }
@@ -408,7 +419,7 @@ async function investigate(){
     <label>API version<input id="investigationVersion" maxlength="80" value="${esc(investigationVersion)}" placeholder="All versions"></label>
     <div class="actions">${action('Apply','node:filter')}${action('Clear','node:clear')}${action('Download OpenAPI draft','node:draft')}</div></div>`;
   return heading('Investigate','Trace API failures to customer accounts and compare the preceding period.')+
-    (c.requests?'':setupNode(true))+tools+
+    (c.requests&&setup!=='node'?'':setupNode(true))+tools+
     card('Integration health',`<div class="pad stack"><div class="row">
       <span>${num(c.requests)} requests · ${num(c.mapped)} mapped · ${num(c.templates)} with a route template</span>
       ${tag(c.requests?'Traffic observed':'No observations',c.requests?'green':'amber')}</div>
@@ -598,7 +609,18 @@ async function load(page=current) {
   if(page==='Connect'&&!preview){
     live.chooseRoute();
     const head=view.querySelector('h1')?.parentElement;
-    if(head)head.insertAdjacentHTML('afterend','<div class="card pad row connect"><p>Start monitoring Express or Fastify without an OpenAPI file or GitHub repository.</p>'+action('Set up Node.js','page','Investigate')+'</div>');
+    if(head){
+      const python=environment==='production'?`<details ${setup==='fastapi'?'open':''}>
+        <summary>Set up FastAPI without GitHub</summary>
+        <p><a href="/console/collectors.zip">Download the collector kit</a>, unzip it and run the pip command below from the extracted folder.</p>
+        <p>Save the ingestion key as <code>API_IMPACT_INGEST_TOKEN</code> in your server secrets.</p>
+        ${action('Copy ingestion key','copy')}
+        <p>Replace the example route and JSON pointer with your own. Merge this setup with your app before registering routes, then call the endpoint and check Overview.</p>
+        <pre>${esc(snippet('fastapi',['GET','/orders/{id}','200'],'/tracking_code',''))}</pre>
+      </details>`:'';
+      head.insertAdjacentHTML('afterend',`<section class="card pad connect">
+        <div class="row"><p>Monitor Express or Fastify without an OpenAPI file or GitHub repository.</p>${action('Set up Node.js','page','Investigate')}</div>${python}</section>`);
+    }
   }
   if($('metric'))$('metric').value=graph;
   $('period').hidden=!runtimePage&&!(page==='Investigate'&&!preview);
@@ -798,10 +820,12 @@ view.onclick=e=>{
 view.onchange=e=>{if(current==='Connect')live.change(e.target);if(e.target.id==='metric'){graph=e.target.value;$('plot').innerHTML=chart();}};
 view.oninput=e=>{if(['pointer','requestPointer'].includes(e.target.id))live.updateCode();if($('trees'))$('trees').replaceChildren();if($('baseline'))draft={baseline:$('baseline').value,candidate:$('candidate').value};};
 
-if(location.hash==='#connect'||location.hash.startsWith('#review=')||location.hash==='#login'){
+if(setup||location.hash==='#signup'||location.hash==='#connect'||location.hash.startsWith('#review=')||location.hash==='#login'){
   startPreview();
   $('shell').hidden=true;
   $('welcome').hidden=false;
-  access.then(()=>auth(true));
+  $('back').textContent='← Back to home';
+  $('back').onclick=()=>location.assign('/');
+  access.then(()=>auth(!setup&&location.hash!=='#signup'));
 }else startPreview();
 if ($('credentials').files.length) openFile($('credentials').files[0]);

@@ -1,5 +1,9 @@
 # SpecFerry · API Change Impact
 
+The [homepage](https://api-change-impact-staging.vercel.app/) explains change impact with a sample report. [Explore the demo](https://api-change-impact-staging.vercel.app/app) without credentials or [choose an integration](https://api-change-impact-staging.vercel.app/#integrations). Use test data on staging.
+
+The dashboard is at `/app`. Link to `/app#login`, `/app#signup` or `/app#setup=` followed by `node`, `fastapi`, `github` or `openapi`. Setup links open the live API view after authentication. The legacy file launcher and private report links at `/#connect` and `/#review=…` still work. Enable `API_IMPACT_SELF_SERVICE=1` for workspace creation. File-only deployments still require an existing workspace file.
+
 ## Node.js quick start · 0.10.0
 
 In [staging](https://api-change-impact-staging.vercel.app/) create a workspace and select **Investigate**. Copy the server variables, store the ingestion key in your secret manager and install the hosted package. You can begin without a GitHub repository or an OpenAPI document.

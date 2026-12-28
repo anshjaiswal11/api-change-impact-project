@@ -16,7 +16,7 @@ packages = ["impact", "onboarding", "integrations.express"]
 [tool.setuptools.package-data]
 onboarding = ["collector-pyproject.toml"]
 "integrations.express" = ["*.js", "index.d.ts", "package.json", "README.md"]
-impact = ["console/*.html", "console/*.js", "console/*.css"]
+impact = ["console/*.html", "console/*.js", "console/*.css", "console/*.woff2", "console/*.webp", "console/*.svg", "console/*-license.txt"]
 
 [tool.setuptools.dynamic]
 dependencies = {file = ["requirements.txt"]}

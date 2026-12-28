@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>SpecFerry — API change intelligence and monitoring</title>
+  <meta name="description" content="See which customers an API change could affect. Compare OpenAPI contracts, review GitHub pull requests and investigate failures with real traffic.">
+  <link rel="icon" href="/console/mark.svg">
+  <link rel="preload" href="/console/dm.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/console/news.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/console/landing.css">
+  <script src="/console/landing.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<svg width="0" height="0" class="symbols" aria-hidden="true"><defs>
+<path id="Github" fill="currentColor" d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/>
+<path id="Nodedotjs" fill="currentColor" d="M11.998,24c-0.321,0-0.641-0.084-0.922-0.247l-2.936-1.737c-0.438-0.245-0.224-0.332-0.08-0.383 c0.585-0.203,0.703-0.25,1.328-0.604c0.065-0.037,0.151-0.023,0.218,0.017l2.256,1.339c0.082,0.045,0.197,0.045,0.272,0l8.795-5.076 c0.082-0.047,0.134-0.141,0.134-0.238V6.921c0-0.099-0.053-0.192-0.137-0.242l-8.791-5.072c-0.081-0.047-0.189-0.047-0.271,0 L3.075,6.68C2.99,6.729,2.936,6.825,2.936,6.921v10.15c0,0.097,0.054,0.189,0.139,0.235l2.409,1.392 c1.307,0.654,2.108-0.116,2.108-0.89V7.787c0-0.142,0.114-0.253,0.256-0.253h1.115c0.139,0,0.255,0.112,0.255,0.253v10.021 c0,1.745-0.95,2.745-2.604,2.745c-0.508,0-0.909,0-2.026-0.551L2.28,18.675c-0.57-0.329-0.922-0.945-0.922-1.604V6.921 c0-0.659,0.353-1.275,0.922-1.603l8.795-5.082c0.557-0.315,1.296-0.315,1.848,0l8.794,5.082c0.57,0.329,0.924,0.944,0.924,1.603 v10.15c0,0.659-0.354,1.273-0.924,1.604l-8.794,5.078C12.643,23.916,12.324,24,11.998,24z M19.099,13.993 c0-1.9-1.284-2.406-3.987-2.763c-2.731-0.361-3.009-0.548-3.009-1.187c0-0.528,0.235-1.233,2.258-1.233 c1.807,0,2.473,0.389,2.747,1.607c0.024,0.115,0.129,0.199,0.247,0.199h1.141c0.071,0,0.138-0.031,0.186-0.081 c0.048-0.054,0.074-0.123,0.067-0.196c-0.177-2.098-1.571-3.076-4.388-3.076c-2.508,0-4.004,1.058-4.004,2.833 c0,1.925,1.488,2.457,3.895,2.695c2.88,0.282,3.103,0.703,3.103,1.269c0,0.983-0.789,1.402-2.642,1.402 c-2.327,0-2.839-0.584-3.011-1.742c-0.02-0.124-0.126-0.215-0.253-0.215h-1.137c-0.141,0-0.254,0.112-0.254,0.253 c0,1.482,0.806,3.248,4.655,3.248C17.501,17.007,19.099,15.91,19.099,13.993z"/>
+<path id="Express" fill="currentColor" d="M12.262 16.666h1.146l6.975-9.325H19.22zm9.778 1.441v.004l-4.334-5.706-.557.74 4.873 6.682H.945V4.173h9.505l5.026 6.7.574-.772-4.374-5.928h.003l-.719-.945H0v17.544h24zM10.917 8.705a3.8 3.8 0 0 0-1.292-1.183q-.796-.45-1.916-.45c-.746 0-1.37.14-1.906.424a3.76 3.76 0 0 0-1.31 1.12 4.9 4.9 0 0 0-.75 1.581 7.17 7.17 0 0 0 0 3.696c.148.567.402 1.101.75 1.573a3.5 3.5 0 0 0 1.31 1.066q.803.39 1.906.389 1.77 0 2.739-.868.966-.867 1.328-2.457h-1.139q-.271 1.084-.977 1.734-.704.651-1.952.65-.812 0-1.392-.342a3.1 3.1 0 0 1-.957-.869 3.5 3.5 0 0 1-.551-1.182 5 5 0 0 1-.17-1.133 9 9 0 0 0-.015-.286 4.5 4.5 0 0 1 .015-.829c.047-.418.147-.83.296-1.223A3.7 3.7 0 0 1 5.54 9.05a2.9 2.9 0 0 1 .922-.742q.541-.28 1.246-.28c.47 0 .869.093 1.23.28q.541.281.922.742.379.461.587 1.057t.225 1.246H5.625l.004.957h6.182a7.3 7.3 0 0 0-.18-1.924 4.9 4.9 0 0 0-.715-1.68z"/>
+<path id="Fastify" fill="currentColor" d="M23.245 6.49L24 4.533l-.031-.121-7.473 1.967c.797-1.153.523-2.078.523-2.078s-2.387 1.524-4.193 1.485c-1.804-.04-2.387-.52-5.155.362-2.768.882-3.551 3.59-4.351 4.173-.804.583-3.32 2.477-3.32 2.477l.006.034 2.27-.724s-.622.585-1.945 2.37l-.062-.057.002.011s1.064 1.626 2.107 1.324a2.14 2.14 0 0 0 .353-.147c.419.234.967.463 1.572.525 0 0-.41-.475-.752-1.017l.238-.154.865.318-.096-.812c.003-.003.006-.003.008-.006l.849.311-.105-.738a5.65 5.65 0 0 1 .322-.158l.885-3.345 3.662-2.497-.291.733c-.741 1.826-2.135 2.256-2.135 2.256l-.582.22c-.433.512-.614.637-.764 2.353.348-.088.682-.107.984-.028 1.564.421 2.107 2.307 1.685 2.827-.104.13-.356.354-.673.617H7.77l-.008.514-.065.051h-.645l-.009.504-.17.127c-.607.011-1.373-.518-1.373-.518 0 .481.401 1.225.401 1.225l.07-.034-.061.045s1.625 1.083 2.646.681c.91-.356 3.263-2.213 5.296-3.093l6.15-1.62.811-2.1-4.688 1.235v-1.889l5.5-1.448.811-2.1-6.31 1.662V8.367zm-11.163 4l1.459-.384.02.074-.455 1.179-1.513.398zm.503 2.526l-1.512.398.489-1.266 1.459-.385.02.074zm1.971-.424l-1.513.398.49-1.266 1.459-.385.02.073Z"/>
+<path id="Fastapi" fill="currentColor" d="M12 .0387C5.3729.0384.0003 5.3931 0 11.9988c-.001 6.6066 5.372 11.9628 12 11.9625 6.628.0003 12.001-5.3559 12-11.9625-.0003-6.6057-5.3729-11.9604-12-11.96m-.829 5.4153h7.55l-7.5805 5.3284h5.1828L5.279 18.5436q2.9466-6.5444 5.892-13.0896"/>
+<path id="Openapiinitiative" fill="currentColor" d="M21.039 0a2.959 2.959 0 00-2.65 4.274l-6.447 6.447a2.96 2.96 0 101.335 1.336l6.447-6.447A2.959 2.959 0 1021.04 0zM10.628 2.745c-.072 0-.143.003-.214.004-.072.002-.143.002-.215.005-.447.018-.893.064-1.335.138l-.03.005-.185.033-.105.02a7.718 7.718 0 00-.289.062l-.032.008a10.69 10.69 0 00-2.55.95l-.155.089c-.063.034-.125.07-.187.105-.046.027-.093.051-.14.079H5.19l-.01.005-.036.02v.002l.111.184 3.15 5.23a4.168 4.168 0 01.38-.202 4.294 4.294 0 011.628-.413c.071-.004.143-.008.214-.008zm.428.01v6.333c.325.034.647.103.96.209l4.66-4.66c-.173-.12-.348-.237-.528-.347l-.026-.015c-.056-.035-.112-.067-.168-.1l-.098-.056-.099-.055a12.735 12.735 0 00-.171-.092l-.027-.014a10.628 10.628 0 00-1.425-.617c-.69-.241-1.403-.41-2.128-.505l-.089-.012-.09-.01a6.56 6.56 0 00-.17-.019l-.049-.004-.204-.017a6.44 6.44 0 00-.255-.015c-.031-.003-.062-.003-.093-.004zM4.782 4.498a9.92 9.92 0 00-1.36 1.062l4.461 4.461.018.018c.049-.04.098-.078.149-.116l-.011-.018zm-1.67 1.36c-.05.05-.098.103-.147.154l-.149.155c-.33.357-.63.73-.902 1.118l-.039.056a10.588 10.588 0 00-.216.326 10.6 10.6 0 00-1.65 5.276l-.006.215-.003.214h6.317c0-.072.007-.143.01-.214.005-.072.006-.144.013-.215.081-.822.399-1.625.952-2.3.045-.055.096-.106.144-.16.048-.052.093-.107.144-.158zm16.255 1.464l-4.663 4.663c.106.312.175.634.21.959h6.332l-.004-.094a11.579 11.579 0 00-.032-.456l-.005-.052a13.044 13.044 0 00-.026-.241v-.009l-.033-.24v-.009a10.618 10.618 0 00-.327-1.493l-.003-.01a15.839 15.839 0 00-.07-.228l-.01-.03a14.111 14.111 0 00-.069-.204l-.02-.055a5.65 5.65 0 00-.153-.405 7.84 7.84 0 00-.093-.227 16.67 16.67 0 00-.063-.144l-.037-.081a13.776 13.776 0 00-.08-.171l-.024-.052-.096-.194-.014-.027a11.2 11.2 0 00-.112-.212l-.004-.008a10.615 10.615 0 00-.604-.98zm-4.43 6.05c0 .071-.006.142-.01.214-.003.072-.005.143-.012.214a4.29 4.29 0 01-.952 2.301c-.045.055-.096.107-.144.16-.048.053-.093.108-.144.159l4.467 4.467c.051-.051.099-.104.148-.155.05-.052.1-.103.148-.155.331-.358.633-.733.905-1.122l.032-.046.098-.144.085-.13.04-.063a10.597 10.597 0 001.647-5.272c.003-.071.004-.143.006-.214.001-.071.004-.143.004-.214zM.01 13.8l.004.093.01.179.005.076.017.206.005.046c.007.076.015.153.024.228l.003.022a9.605 9.605 0 00.033.248c.072.505.182 1.005.327 1.497l.002.006c.022.077.047.154.071.23l.004.014.005.014a15.737 15.737 0 00.153.439l.03.08.059.148a7.702 7.702 0 00.093.228l.062.14.038.084.078.169.027.054a10.677 10.677 0 00.225.441l.025.043 5.408-3.258.02-.012a4.314 4.314 0 01-.395-1.414h-.025zm.505 2.846l-.206.058.002.005zm6.425-1.052l-5.415 3.262c.083.139.17.273.259.406l.008.014.004.005.008.014h.001c.007.012.014.022.022.032l.001.002v.001a10.634 10.634 0 00.298.417l.006.008a9.963 9.963 0 00.29.368l.033.04c.043.052.086.103.13.153l.057.065.112.127.064.069.029.031.083.09.035.035c.049.051.098.103.149.153L7.58 16.42a3.86 3.86 0 01-.285-.321 4.422 4.422 0 01-.356-.505zm6.416 1.111c-.05.04-.1.079-.15.116l.011.018 3.257 5.407c.151-.099.3-.2.446-.307.315-.232.62-.484.914-.756l-4.46-4.46zm-5.457.003l-.015.015-4.46 4.46a8.966 8.966 0 00.195.176c.022.02.043.04.065.058l.152.13a10.622 10.622 0 00.215.174l.023.017.191.148.008.005c.268.2.547.389.834.564l.03.018.164.097.101.057a5.458 5.458 0 00.27.148c.008.004.016.01.025.013.162.085.327.164.493.24l.158-.385 2.243-5.448.009-.02a4.328 4.328 0 01-.701-.467zm4.951.353c-.061.037-.124.07-.187.104a4.318 4.318 0 01-3.271.336c-.069-.02-.135-.047-.203-.071-.067-.024-.136-.044-.202-.072l-2.242 5.444-.088.213-.075.183v.001l.017.007a.137.137 0 00.019.007l.005.003c.052.021.106.04.159.06.067.027.133.053.2.077l.102.04c.702.247 1.43.42 2.168.518l.087.012.09.01.172.019a7.173 7.173 0 00.252.022c.023.001.048.001.071.003l.184.011.112.005a7.06 7.06 0 00.358.007h.05a10.667 10.667 0 001.793-.15l.185-.034.105-.02.109-.023.18-.04.032-.008a10.684 10.684 0 002.55-.95c.052-.028.104-.06.156-.089.063-.034.125-.07.187-.105.043-.024.087-.047.13-.073h.001l.002-.002.002-.001.002-.001.007-.004.042-.025-.11-.183-.11-.184zm3.262 5.414l-.042.025.042-.024zm-.05.029zm-.005.004h-.002z"/>
+</defs></svg>
+<header><div class="wrap bar">
+  <a href="/" class="wordmark"><img src="/console/mark.svg" width="36" height="36" alt="">SpecFerry</a>
+  <nav id="links" aria-label="Primary">
+    <a href="#product">Product</a><a href="#how">How it works</a><a href="#integrations">Integrations</a>
+    <a href="/docs" target="_blank" rel="noopener">API docs <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a>
+  </nav>
+  <div class="account"><a href="/app#login">Sign in</a><a class="btn blue" href="#integrations">Get started <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
+    <button type="button" id="toggle" aria-label="Navigation menu" aria-expanded="false" aria-controls="links"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button>
+  </div>
+</div></header>
+<main id="main">
+  <section class="hero" aria-labelledby="promise">
+    <picture><source media="(max-width: 650px)" srcset="/console/ferry780.webp"><img src="/console/ferry1600.webp" fetchpriority="high" width="1536" height="1024" alt=""></picture>
+    <div class="wrap"><div class="intro">
+      <p class="eyebrow"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3v12m0 0a3 3 0 1 0 0 6 3 3 0 1 0 0-6ZM19 9a3 3 0 1 0 0-6 3 3 0 1 0 0 6Zm0 0c0 7-11 2-11 9"/></svg> API change intelligence</p>
+      <h1 id="promise">Ship API changes<br><em>with confidence.</em></h1>
+      <p class="lead">See which customers a change could affect before you merge. Track live API traffic and investigate failures after you ship.</p>
+      <div class="actions"><a class="btn blue" href="#integrations">Connect your API <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
+      <a class="btn outline" href="/app"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4.8Q6 3 7.6 4l12 7q1.6 1 0 2l-12 7Q6 21 6 19.2Z"/></svg> Explore demo</a></div>
+    </div></div>
+  </section>
+  <div class="band"><div class="wrap stack"><span>Works with</span>
+  <a href="#github"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#Github"/></svg>GitHub</a>
+  <a href="#node"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#Nodedotjs"/></svg>Node.js</a>
+  <a href="#node"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#Express"/></svg>Express</a>
+  <a href="#node"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#Fastify"/></svg>Fastify</a>
+  <a href="#fastapi"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#Fastapi"/></svg>FastAPI</a>
+  <a href="#openapi"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#Openapiinitiative"/></svg>OpenAPI</a>
+  </div></div>
+  <section id="product" class="wrap space split">
+    <div>
+      <p class="eyebrow">Product</p>
+      <h2>Who relies on<br>this field?</h2>
+      <p>Removing <code>tracking_code</code> looks simple in a diff. SpecFerry puts the change next to what each customer sent, received or explicitly confirmed.</p>
+      <p>Use that evidence to decide who needs a migration plan and where you need more data.</p>
+      <a class="textlink" href="/app">Explore the sample workspace <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
+    </div>
+    <div class="report">
+      <div class="report-head"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#Github"/></svg> <b>Orders API</b> <span>Sample report</span></div>
+      <div class="report-body">
+        <h3>Remove tracking_code</h3>
+        <code>GET /orders/{id} · 200 response</code>
+        <dl>
+          <div><dt>Atlas Supply</dt><dd>Confirmed dependency</dd></div>
+          <div><dt>Nova Retail</dt><dd>Received field</dd></div>
+          <div><dt>Orbit Labs</dt><dd>Unknown</dd></div>
+        </dl>
+        <p>Only Atlas Supply confirmed it uses this field. The other two customers may still depend on it.</p>
+      </div>
+    </div>
+  </section>
+  <section id="how" class="tint"><div class="wrap space">
+    <p class="eyebrow">How it works</p>
+    <h2>From first request to release.</h2>
+    <div class="steps">
+      <article><span>01</span><h3>Map your traffic</h3><p>Collect route templates, latency and HTTP status. Attach a pseudonymous customer ID to trace requests from an account across endpoints.</p></article>
+      <article><span>02</span><h3>Review the change</h3><p>Compare OpenAPI contracts and check for breaking changes. Add field evidence to see likely impact, then share a summary on the pull request.</p></article>
+      <article><span>03</span><h3>Follow up after release</h3><p>Group recurring failures, check for later successful requests and see which customers still need help. Review incidents and alerts in your workspace.</p></article>
+    </div>
+  </div></section>
+  <section id="integrations" class="wrap space">
+    <p class="eyebrow">Integrations</p>
+    <h2>Connect SpecFerry your way.</h2>
+    <p>Pick a starting point. Create a free workspace or sign in, then add other integrations when you need them.</p>
+    <div class="jump" role="group" aria-label="Jump to setup instructions">
+      <a href="#node">Node.js</a><a href="#fastapi">FastAPI</a><a href="#github">GitHub</a><a href="#openapi">OpenAPI</a>
+    </div>
+    <div class="choices">
+    <article id="node">
+      <div class="choice-head"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#Nodedotjs"/></svg><div><h3>Monitor a Node.js API</h3><p>Express or Fastify · Node 20+</p></div></div>
+      <ol><li>Install the npm package from your workspace.</li><li>Call <code>monitor(app)</code> before you register routes.</li><li>Restart your server and send a request to see the route in Investigate.</li></ol>
+      <a class="textlink" href="/app#setup=node">Set up Node.js <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
+    </article>
+    <article id="fastapi">
+      <div class="choice-head"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#Fastapi"/></svg><div><h3>Monitor a Python API</h3><p>FastAPI · Python</p></div></div>
+      <ol><li>Download the collector kit and install it with pip.</li><li>Choose your routes and the JSON fields to observe.</li><li>Add the middleware, call a route and check Overview for traffic.</li></ol>
+      <a class="textlink" href="/app#setup=fastapi">Set up FastAPI <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
+    </article>
+    <article id="github">
+      <div class="choice-head"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#Github"/></svg><div><h3>Review a pull request</h3><p>GitHub · OpenAPI JSON</p></div></div>
+      <ol><li>Select a repository and locate its bundled OpenAPI file.</li><li>Compare the deployed contract with a pull request.</li><li>Preview the impact summary before posting it to GitHub.</li></ol>
+      <a class="textlink" href="/app#setup=github">Connect GitHub <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
+    </article>
+    <article id="openapi">
+      <div class="choice-head"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#Openapiinitiative"/></svg><div><h3>Compare two specs</h3><p>OpenAPI · No repository needed</p></div></div>
+      <ol><li>Paste your baseline and proposed OpenAPI JSON documents.</li><li>Explore the schema trees and select Analyze impact.</li><li>Open the saved report to review changes and gaps in coverage.</li></ol>
+      <a class="textlink" href="/app#setup=openapi">Compare OpenAPI specs <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
+    </article>
+    </div>
+    <div class="other"><p><strong>Using another stack?</strong> Send request metadata directly to the telemetry API.</p>
+      <a class="textlink" href="/docs">API reference <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a></div>
+  </section>
+  <section id="faq" class="wrap space split">
+    <div><p class="eyebrow">FAQ</p><h2>Before you connect.</h2></div>
+    <div>
+    <details><summary>Can I try it without an account?</summary><p><a href="/app">Explore the demo</a> with sample traffic and three fictional customers. Create a workspace to connect your API and save reports. You only need a workspace name and a password.</p></details>
+    <details><summary>Do I need an OpenAPI file to start?</summary><p>No. The Node.js monitor discovers Express and Fastify route templates as requests arrive. You can download a draft from Investigate. Review it before using it as a contract. Unused routes won’t appear.</p></details>
+    <details><summary>What data leaves my server?</summary><p>The runtime collector sends metadata such as method, route template, status and duration. Use pseudonymous IDs for customer attribution. Field collection requires configuration and records field presence without the values. Contracts you submit for comparison go to SpecFerry, so remove secrets and sensitive examples first.</p></details>
+    <details><summary>Does a response prove a customer uses a field?</summary><p>No. Receiving a field shows exposure. A client test, SDK signal or direct customer confirmation can establish a dependency. A report with no observed customers cannot establish that a change is safe.</p></details>
+    <details><summary>Can I automate GitHub comments?</summary><p>On deployments with the GitHub App enabled, choose repositories during installation and configure the contract path. The app updates comments on pull requests from the same repository. Without the app, use the manual review flow in Integrations. Private repositories require a token for manual access.</p></details>
+    <details><summary>What happens after I save a report?</summary><p>Open Release reviews to revisit the evidence used in the analysis. Map consumers to customer accounts to prioritize follow-up. If you provide business data, you can review potential revenue exposure. Assign migrations and track progress before retiring an API version.</p></details>
+    <details><summary>Why is my dashboard empty?</summary><p>Call a monitored route after restarting the server. Check that the service ID, environment and ingestion key match the workspace, then refresh the dashboard. Anonymous traffic can show up in route totals before you identify customers.</p></details>
+    <details><summary>How do I keep my workspace secure?</summary><p>Keep the ingestion key in server secrets. Save your password in a password manager and store any downloaded workspace file privately. Anyone with that file can access the workspace. Keep test traffic in the sandbox.</p></details>
+    </div>
+  </section>
+  <section class="closing"><div class="wrap"><h2>Ready to ship?</h2><a class="btn blue" href="#integrations">Connect your API <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a><a class="btn outline" href="/app#signup">Create workspace</a></div></section>
+</main>
+<footer><div class="wrap"><a href="/" class="wordmark"><img src="/console/mark.svg" width="36" height="36" alt="">SpecFerry</a><a href="#product">Product</a><a href="#integrations">Integrations</a><a href="/docs">API docs</a><a href="#faq">FAQ</a><a href="/app#login">Sign in</a></div></footer>
+</body>
+</html>

@@ -1,4 +1,6 @@
 *{box-sizing:border-box}
+a.brand{display:block;text-decoration:none;color:inherit}
+a.brand:focus-visible{outline:3px solid #2752de}
 body,h1,h2,h3,p{margin:0}
 [hidden]{display:none!important}
 a,button,select,label{cursor:pointer}
