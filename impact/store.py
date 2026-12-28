@@ -9,7 +9,7 @@ from typing import Iterable, Iterator
 from uuid import UUID
 
 from .contract_diff import ResponseKey
-from .migrate import apply_migrations
+from .migrate import MIGRATIONS, apply_migrations
 from .models import (
     AffectedClassification, ConsumerEvidencePage, ConsumerEvidenceSnapshot, Evidence,
     FieldEvidenceEvent, HistoricalImpactReport, InteractionObservation, ReportMetadata, ReportPage,
@@ -69,6 +69,12 @@ class EvidenceStore:
         if self.database_url:
             sql = sql.replace("?", "%s")
         return connection.execute(sql, parameters)
+
+    def schema_ready(self) -> bool:
+        """Check the migration ledger without running migrations or reading customer data."""
+        with self._connection() as connection:
+            rows = connection.execute("SELECT revision FROM schema_migrations ORDER BY revision")
+            return [row[0] for row in rows] == list(range(1, len(MIGRATIONS) + 1))
 
     def initialize(self) -> int:
         if not self.database_url:

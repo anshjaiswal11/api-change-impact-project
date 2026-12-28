@@ -81,6 +81,24 @@ def test_ingestion_auth_idempotency_atomicity_and_retention(api):
     assert send(api, [older]).status_code == 409
 
 
+def test_readiness_and_private_cache_headers(api, monkeypatch):
+    import sqlite3
+    from impact.store import EvidenceStore
+
+    assert api.get("/readyz").json() == {"status": "ready"}
+    assert send(api, [event()]).headers["cache-control"] == "no-store"
+    for path in ("/v2/services/orders/impact-reports", "/readyz"):
+        assert api.get(path).headers["cache-control"] == "no-store"
+
+    def unavailable(self):
+        raise sqlite3.OperationalError("private database address")
+
+    monkeypatch.setattr(EvidenceStore, "schema_ready", unavailable)
+    assert api.get("/healthz").status_code == 200
+    failure = api.get("/readyz")
+    assert failure.status_code == 503 and "private" not in failure.text
+
+
 def test_console_assets_and_timeline(api):
     index = api.get("/")
     assert index.status_code == 200 and "workspace" in index.text

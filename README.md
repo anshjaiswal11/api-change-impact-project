@@ -1,15 +1,15 @@
 # SpecFerry · API Change Impact
 
-The [homepage](https://api-change-impact-staging.vercel.app/) explains change impact with a sample report. [Explore the demo](https://api-change-impact-staging.vercel.app/app) without credentials or [choose an integration](https://api-change-impact-staging.vercel.app/#integrations). Use test data on staging.
+The [homepage](https://api-impact-console.vercel.app/) explains change impact with a sample report. [Explore the demo](https://api-impact-console.vercel.app/app) without credentials or [choose an integration](https://api-impact-console.vercel.app/#integrations). Use the [separate staging environment](https://api-change-impact-staging.vercel.app/) for test data.
 
 The dashboard is at `/app`. Link to `/app#login`, `/app#signup` or `/app#setup=` followed by `node`, `fastapi`, `github` or `openapi`. Setup links open the live API view after authentication. The legacy file launcher and private report links at `/#connect` and `/#review=…` still work. Enable `API_IMPACT_SELF_SERVICE=1` for workspace creation. File-only deployments still require an existing workspace file.
 
 ## Node.js quick start · 0.10.0
 
-In [staging](https://api-change-impact-staging.vercel.app/) create a workspace and select **Investigate**. Copy the server variables, store the ingestion key in your secret manager and install the hosted package. You can begin without a GitHub repository or an OpenAPI document.
+Choose [Set up Node.js](https://api-impact-console.vercel.app/app#setup=node) and create a workspace or sign in. Copy the server variables, store the ingestion key in your secret manager and install the hosted package. You can begin without a GitHub repository or an OpenAPI document.
 
 ```sh
-npm install https://api-change-impact-staging.vercel.app/console/specferry-node.tgz
+npm install https://api-impact-console.vercel.app/console/specferry-node.tgz
 ```
 
 ```js
@@ -17,7 +17,7 @@ const { monitor } = require('@specferry/node');
 const sf = monitor(app); // before registering Express or Fastify routes
 ```
 
-Restart the application, call a route, then refresh **Investigate**. Use a test environment for staging. [Node setup and privacy limits](integrations/express/README.md) · [Failure analysis and database upgrade](docs/investigations.md)
+Restart the application, call a route, then refresh **Investigate**. Keep the workspace, host and ingestion key in the same environment. [Node setup and privacy limits](integrations/express/README.md) · [Failure analysis and database upgrade](docs/investigations.md)
 
 [Free release review backend · setup, API calls, migration and verification](docs/specferry.md)
 
@@ -40,10 +40,10 @@ The hosted backend source is at the repository root. The separate [live Orders d
 
 ## Get your first impact report
 
-1. Create a workspace at the [hosted console](https://api-impact-console.vercel.app/). Leave sample data unchecked. No workspace file is required.
+1. Open [GitHub setup](https://api-impact-console.vercel.app/app#setup=github) and create a workspace. No workspace file is required.
 2. Choose **Connect GitHub**, install the app on selected repositories, then authorize it on GitHub. If already installed, choose **Use existing installation**.
 3. Select the repository, check the OpenAPI JSON path and supply a public API URL or an open PR number. Choose **Enable automatic comments & get report**. No personal token, repository secrets or workflow file is needed.
-4. Open a same-repository PR. The app posts an aggregate advisory and updates it on new commits. Use **History** for the private findings. **Compare manually** remains available for one-off uploads.
+4. Open a same-repository PR. The app posts an aggregate advisory and updates it on new commits. Use **Release reviews** for the private findings. **Compare manually** remains available for one-off uploads.
 5. Open **Set up FastAPI or Express** for the collector kit. Deploy the instrumented route, make an authenticated request and rerun the PR to include observed traffic. Without telemetry the impact is unknown.
 
 The [console guide](docs/console.md) covers access, evidence interpretation, privacy and pilot limits. For an isolated example, check **Start with sample data** at signup.

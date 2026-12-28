@@ -48,7 +48,7 @@ class RequestBodyLimit:
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] == "http" and scope["path"].startswith(("/v3/tenants/", "/v3/console/", "/v3/github/")):
+        if scope["type"] == "http" and scope["path"].startswith(("/v1/", "/v2/", "/v3/", "/readyz")):
             send_response = send
 
             async def no_store(message):
@@ -276,6 +276,16 @@ def create_app(
     @app.get("/healthz")
     def health() -> dict[str, str]:
         return {"status": "ok"}
+
+    @app.get("/readyz", include_in_schema=False)
+    def readiness() -> dict[str, str]:
+        try:
+            ready = os.access(binary, os.X_OK) and store.schema_ready()
+        except (sqlite3.Error, psycopg.Error):
+            ready = False
+        if not ready:
+            raise HTTPException(status_code=503, detail="Service unavailable.")
+        return {"status": "ready"}
 
     def validate_credentials(service_id: str, request: CredentialRegistration) -> None:
         digests = {request.ingest_sha256, request.report_sha256}

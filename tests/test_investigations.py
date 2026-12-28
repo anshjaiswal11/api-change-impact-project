@@ -2,6 +2,8 @@ import json
 import tarfile
 from io import BytesIO
 
+import pytest
+
 from test_runtime import (
     INGEST, OTHER, OTHER_ADMIN, OTHER_READER, READER, account, api, backend, call, database,
     event, insert, map_consumer, provision, send,
@@ -95,14 +97,15 @@ def test_diagnostic_limits_and_attempts(api):
     assert dep["with_errors"] == dep["co_failures"] == 1
 
 
-def test_revision_10_telemetry_survives_upgrade(database, monkeypatch):
+@pytest.mark.parametrize("revision", [9, 10])
+def test_telemetry_survives_upgrade(database, monkeypatch, revision):
     from impact import migrate
     from impact.store import EvidenceStore
 
     store = EvidenceStore(*database)
     with monkeypatch.context() as prior:
-        prior.setattr(migrate, "MIGRATIONS", migrate.MIGRATIONS[:10])
-        assert store.initialize() == 10
+        prior.setattr(migrate, "MIGRATIONS", migrate.MIGRATIONS[:revision])
+        assert store.initialize() == revision
         with store._connection() as conn:
             conn.execute("""INSERT INTO runtime_events VALUES
                 ('orders','test','production','2026-12-01T00:00:00+00:00','GET','/orders',
