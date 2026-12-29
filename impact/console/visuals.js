@@ -52,8 +52,8 @@ export function stats(d,icon){
   ];
   return '<div class="stats">'+items.map(([label,ic,get,fmt,inverse],i)=>{
     const v=get(observed), b=get(baseline), rate=fmt===percentage;
-    const delta=b==null||v==null||(!rate&&!b)?null:rate?(v-b)*100:(v/b-1)*100;
-    const change=delta==null?'No comparison':Math.abs(delta)<0.005?'Unchanged':
+    const delta=d.service.items[0].comparable===false||b==null||v==null||(!rate&&!b)?null:rate?(v-b)*100:(v/b-1)*100;
+    const change=delta==null?(observed.requests?'Awaiting baseline':'Waiting for traffic'):Math.abs(delta)<0.005?'Unchanged':
       (delta>0?'↑ ':'↓ ')+Math.abs(delta).toFixed(rate?2:1)+(rate?' pp':'%');
     return `<article class="stat tone${i}"><div>${icon(ic)}${label}</div><b>${v==null?'—':fmt(v)}</b>
       <small title="Compared with the previous period. Rates use percentage points."><span class="${!delta?'':inverse===(delta<0)?'good':'bad'}">${change}</span>${delta==null?'':' vs prior'}</small>
@@ -93,7 +93,9 @@ export function flow({dashboard,names,label,esc,icon,expanded,focus,preview}){
   const total=filtered.reduce((n,l)=>n+l.requests,0);
   const head=`<header><h2>API traffic flow</h2><div class="controls">${focus?'<button data-cmd="unfocus">Clear selection</button>':''}
     <button class="subtle" data-cmd="${expanded?'home':'flow'}">${expanded?'Overview':'Explore flow'} ${icon(expanded?'Overview':'Expand')}</button></div></header>`;
-  if(!links.length)return `<article class="card">${head}<div class="empty">No traffic in this period. Try a longer window or connect a collector.</div></article>`;
+  if(!links.length)return `<article class="card flow">${head}<div class="empty flow-start">${icon('Traffic')}<b>Map your first request</b>
+    <p>The collector sends route, status and timing. Link a trusted consumer ID in Customers to see who called each endpoint.</p>
+    <button data-cmd="page" data-id="Connect">Integration guide</button></div></article>`;
   const group=side=>{
     const peers=grouped(filtered,keys[side]);
     const row=visible[side].map(({id,requests},i)=>{

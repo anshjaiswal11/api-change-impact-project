@@ -112,7 +112,7 @@ def test_console_assets_and_timeline(api):
     for asset in ("ferry1600.webp", "ferry780.webp", "mark.svg", "dm.woff2", "news.woff2"):
         assert api.get("/console/" + asset).status_code == 200
     for asset in ("app.js", "style.css", "sandbox.js", "visuals.js", "preview.js",
-                  "reviews.js", "landing.js", "landing.css"):
+                  "reviews.js", "insights.js", "landing.js", "landing.css"):
         page = api.get("/console/" + asset)
         assert page.status_code == 200
         assert ADMIN not in page.text and INGEST not in page.text

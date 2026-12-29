@@ -99,6 +99,15 @@ export function connector({call,esc,action,tag,card,heading,results,notify,load,
   const preview=(r,test=false)=>summary(r,test,business?.technical_report.report_id===r.report_id?business.report_id:null);
   const appPath=()=>tenant+'/github';
   let app={}, lastStart=0, manual=false;
+  async function githubStatus(){
+    try{
+      app=await call(appPath());
+      return app.config?.repository?'linked':app.enabled?'available':'manual';
+    }catch{
+      // A GitHub outage should not take down the monitoring dashboard.
+      return 'unavailable';
+    }
+  }
   function githubPanel() {
     if(!app.enabled) return '';
     if(app.config){
@@ -119,8 +128,8 @@ export function connector({call,esc,action,tag,card,heading,results,notify,load,
           ${action('Post or update comment','live:retry')}</div></details>
         <div id="jobReport"></div></div>`,tag('Automatic comments on','green'));
     }
-    return card('Automatic PR comments',`<div class="pad stack connect">
-      <div class="row"><p>Install the GitHub App on selected repositories. Get a saved impact report and an updated comment on every same-repository PR. No token or workflow file needed.</p>
+    return card('Connect GitHub for pull request reviews',`<div class="pad stack connect">
+      <div class="row"><p>Select your repository and its OpenAPI file. SpecFerry compares each pull request with the baseline and posts a summary. Install an API collector separately to see customer impact.</p>
         ${primary('install','Connect GitHub ↗')}</div>
       <div class="actions">${action('Use existing installation','live:existing')}${action('Refresh repositories','live:repos')}</div>
       <div id="githubSetup">${selection()}</div>
@@ -393,5 +402,5 @@ export function connector({call,esc,action,tag,card,heading,results,notify,load,
     if(target.id==='apiFile' && target.files.length) $('apiUrl').value='';
     if(target.id==='apiUrl' && target.value) $('apiFile').value='';
   }
-  return {render,restore,command,change,chooseRoute,updateCode};
+  return {render,restore,command,change,chooseRoute,updateCode,githubStatus};
 }

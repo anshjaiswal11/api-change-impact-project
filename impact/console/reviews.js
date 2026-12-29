@@ -6,7 +6,7 @@ export function tree(root,esc){
   function branch(name,node,depth){
     if(--left<0||depth>12)return '<li>…</li>';
     const key=`<code>${esc(name)}</code>`;
-    if(node===null||typeof node!=='object')return `<li>${key}<span>${esc(JSON.stringify(node).slice(0,150))}</span></li>`;
+    if(node===null||typeof node!=='object')return `<li>${key}<span>${esc(String(node??'Empty').slice(0,150))}</span></li>`;
     const children=[];
     for(const k of Object.keys(node)){
       children.push(branch(k,node[k],depth+1));
@@ -17,7 +17,8 @@ export function tree(root,esc){
   return '<ul class="tree">'+branch('OpenAPI',root,0)+'</ul>';
 }
 
-export function reviews({call,esc,action,tag,table,card,results,json,time,showDetail,promptForm,notify}){
+export function reviews({call,esc,action,tag,table,card,results,details,time,showDetail,promptForm,notify}){
+  let approvedRules;
   let active;
   const path=()=>tenant+'/release-reviews/'+active.business.report_id;
   const customer=c=>esc(c.account.organization_name);
@@ -31,6 +32,7 @@ export function reviews({call,esc,action,tag,table,card,results,json,time,showDe
     const {business:b,validation:v,decisions,outcomes,predicted}=snapshot;
     const r=await call(service+'/impact-reports/'+b.technical_report.report_id,'report');
     active=snapshot;
+    approvedRules=null;
     const rows=b.customers.map(c=>[customer(c),tag(c.exposure),tag(outcomes[c.account.customer_id]||'unresolved'),
       predicted.includes(c.account.customer_id)?'Flagged':'Unflagged']);
     const taskRows=tasks.items.map(t=>[esc(t.consumer_id),esc(t.action.replaceAll('_',' ')),esc(t.owner),esc(t.due_date),
@@ -40,7 +42,7 @@ export function reviews({call,esc,action,tag,table,card,results,json,time,showDe
     showDetail(card('Release review',`<div class="pad">${tag(b.environment)} · ${time(b.calculated_at)} · ${predicted.length} flagged · ${snapshot.confirmed_misses.length} confirmed misses</div>`+
       table(['Customer','Evidence','Outcome','Prediction'],rows,'No mapped accounts in this snapshot. Missing evidence cannot establish safety.'),
       rows.length?action('Record decision','review:decide'):'')+
-      card('Shadow validation',`<div class="pad">${v?`<b>${v.counts.would_fail} of ${v.counts.baseline_valid} baseline-valid requests would fail</b><p>${v.affected_consumers} consumers · ${v.unevaluated} unevaluated</p>${json('Rule set and daily counts',v)}`:
+      card('Shadow validation',`<div class="pad">${v?`<b>${v.counts.would_fail} of ${v.counts.baseline_valid} baseline-valid requests would fail</b><p>${v.affected_consumers} consumers · ${v.unevaluated} unevaluated</p>${details('Validation breakdown',v)}`:
         '<p>No matching validation sample in this snapshot. Approve rules on an analysis with a candidate commit, deploy them to the collector and reassess.</p>'}</div>`,
         r.candidate_git_sha&&b.breaking_findings.length?action('Review rules','review:rules'):'')+
       card('Migration tasks',table(['Consumer','Action','Owner','Due date','Notice',''],taskRows,'No tasks assigned for this review.')+
@@ -86,7 +88,7 @@ export function reviews({call,esc,action,tag,table,card,results,json,time,showDe
       notice=detail;
       const t=detail.task;
       focus('taskDetail',`<b>Client test · ${esc(detail.client_verdict)}</b><p>${esc(t.message)}</p>`+
-        json('Client test and migration evidence',detail)+
+        details('Test results and migration evidence',detail)+
         (t.published_at?tag('Published to inbox','green'):t.approved_at?action('Publish to partner inbox','review:publish',id):action('Approve this notice','review:approve',id)));
     }
     if(['approve','publish'].includes(cmd)&&notice?.task.task_id===id){
@@ -98,18 +100,29 @@ export function reviews({call,esc,action,tag,table,card,results,json,time,showDe
           await open(b.report_id);
         });
     }
+    if(cmd==='download'&&approvedRules){
+      const link=document.createElement('a');
+      link.href=URL.createObjectURL(new Blob([JSON.stringify(approvedRules)],{type:'application/json'}));
+      link.download='specferry-rules.json';
+      link.click();
+      setTimeout(()=>URL.revokeObjectURL(link.href),5000);
+      return;
+    }
     if(cmd==='rules')return form('Approve one validation rule',select('change','Request constraint',changes)+
       '<p>Sample 5% for one hour. This creates a rule set. The API owner must deploy it separately.</p>', 'Create rule set',async data=>{
         const {method,path_template}=b.breaking_findings.find(f=>f.change.change_id===data.change).change;
         const rules=await call(tenant+'/validation/rules','admin',{method,path_template,service_id:serviceId,
           report_id:b.technical_report.report_id,approved_change_ids:[data.change],sample_rate:.05,expires_in_minutes:60});
-        focus('taskDetail','<b>Approved configuration</b><pre>'+esc(JSON.stringify(rules,null,2))+'</pre>');
+        approvedRules=rules;
+        focus('taskDetail',`<b>Validation rules approved</b><p>Deploy this rule set to your collector for ${esc(method)} ${esc(path_template)}. It samples 5% of requests for one hour.</p>`+
+          action('Download rule set','review:download')+details('Review settings',rules));
       });
     if(cmd==='rollout')return form('Check rollout',input('deployment_id','Deployment ID')+input('baseline_version','Previous API version')+
       input('method','HTTP method')+input('path_template','Route template')+input('window_minutes','Window in minutes','number'),
       'Compare windows',async data=>{
         const report=await call(path()+'/rollout','admin',{...data,window_minutes:Number(data.window_minutes)});
-        focus('rollout','<b>Rollout comparison</b><pre>'+esc(JSON.stringify(report,null,2))+'</pre>');
+        focus('rollout','<b>Rollout comparison</b><p>Compare failure rates before and after deployment. Small samples need more requests.</p>'+
+          details('View deployment and customer groups',report));
       });
   }
   return {open,command};

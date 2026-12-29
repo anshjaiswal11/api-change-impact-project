@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {example, sampleNames} from '../impact/console/preview.js';
 import {flow, grouped, stats, plot} from '../impact/console/visuals.js';
 import {tree} from '../impact/console/reviews.js';
+import {facts,healthBand,nextStep,reportOverview,sampleState} from '../impact/console/insights.js';
 
 test('preview totals are consistent across all six time selectors',()=>{
   for(const window of ['1m','5m','15m','1h','24h','7d']){
@@ -44,4 +45,51 @@ test('schema trees escape keys and values and cap deep or broad documents',()=>{
   cycle.loop=cycle;
   assert.doesNotMatch(tree(cycle,esc),/<svg>|<script>/);
   assert.ok(tree(Array(9000).fill('x'),esc).length<50000);
+});
+
+const esc=x=>String(x).replaceAll('<','&lt;');
+function health(requests,minimum_samples=20,score=null){
+  return {observed:{requests,failed:0,coverage:{minimum_samples}},baseline:{requests:0},
+    health:{score,status:score==null?'insufficient_data':'healthy',active_incidents:0}};
+}
+
+test('health explains the actual policy for each scope and distinguishes missing signals',()=>{
+  assert.equal(sampleState(health(0)).title,'Waiting for API traffic');
+  assert.equal(sampleState(health(12)).need,8);
+  assert.equal(sampleState(health(12,37)).need,25);
+  assert.match(sampleState(health(20)).detail,/weights/);
+  assert.match(sampleState(health(20,20,93)).detail,/previous window needs 20/);
+  for(const pair of example('1m').endpoint.items){
+    assert.equal(pair.health.score===null,pair.observed.requests<20);
+  }
+});
+
+test('empty production shows setup and a wider window without offering synthetic traffic',()=>{
+  const options={esc,action:label=>label,windowLabel:'Last day',windowKey:'24h',production:true,demo:true};
+  const html=healthBand(health(0),options);
+  assert.match(html,/Set up collector/);
+  assert.match(html,/Try 7 days/);
+  assert.doesNotMatch(html,/Run traffic test|insufficient.data|NaN|Infinity/i);
+  assert.doesNotMatch(healthBand(health(5),{...options,windowKey:'7d'}),/Try 7 days|Try 24 hours/);
+});
+
+test('nested evidence renders escaped values with units and human labels',()=>{
+  const output=facts('Evidence',{metrics:{p95_ms:45,error_rate:0.02,status:'insufficient_data'},'<svg>':['<script>',false,null]},esc);
+  assert.match(output,/45 ms/);
+  assert.match(output,/2.00%/);
+  assert.match(output,/Waiting for requests/);
+  assert.doesNotMatch(output,/<script>|<svg>|\[object Object\]|<pre>|insufficient_data|\{"metrics"/);
+});
+
+test('advice distinguishes optional additions, request requirements, removals and type changes',()=>{
+  const change={change_type:'response_property_removed',breaking:true,schema_location:'response'};
+  assert.match(nextStep(change),/Keep returning/);
+  assert.match(nextStep({...change,schema_location:'request',change_type:'request_property_became_required'}),/optional first/);
+  assert.match(nextStep({...change,change_type:'response_type_changed'}),/existing type/);
+  assert.match(nextStep({...change,change_type:'response_property_added',breaking:false}),/client tests/);
+  const html=reportOverview({findings:[{change:{...change,method:'GET',path_template:'/<svg>'}}],
+    finding_count:1,analysis_status:'complete',observed_consumers_in_window:0},{esc,tag:esc,time:()=>''});
+  assert.match(html,/Customer impact is unknown/);
+  assert.match(html,/Suggested changes/);
+  assert.doesNotMatch(html,/<svg>|<pre>|undefined/);
 });

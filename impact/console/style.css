@@ -325,3 +325,148 @@ h2{font-weight:640;font-size:16px;letter-spacing:-.42px}
   .network{grid-template-columns:31% 1fr 31%}
   .graph{font-size:15px}
 }
+
+/* Dashboard and release review */
+@font-face{font-family:"DM Sans";src:url(dm.woff2) format("woff2");font-weight:100 1000;font-display:swap}
+:root{font-family:"DM Sans",system-ui,sans-serif;--dim:#56657a;--line:#dce4ed;--violet:#1a50da;--shadow:0 3px 10px #11396706,0 1px 2px #11396705;color:#102544;background:#f4f7fb}
+button,select,input,textarea{font-family:inherit}
+#view,#detail,.charts{gap:18px}
+#sidebar{background:linear-gradient(174deg,#102c50,#0a1e3a 60%,#112e53);border:0;color:#e9f2ff}
+#sidebar .brand{display:flex;align-items:center}
+#sidebar .logo{color:white;font-size:24px}
+#sidebar .logo svg{filter:brightness(1.65)}
+#switcher{margin:5px 0 4px;border-color:#ffffff29;background:#ffffff0b;color:white}
+#switcher:hover{background:#ffffff12}
+#spaceIcon{background:#3769ab54;color:#a6d0ff}
+#switcher small,#chevrons{color:#bbcee8}
+nav h3{margin-top:19px;color:#9cb5d2;letter-spacing:1.5px}
+nav button,footer a,footer button{color:#d6e4f5;font-weight:520;min-height:42px}
+nav svg,footer svg{color:#9db9e2}
+nav button:hover,footer button:hover,footer a:hover{background:#ffffff12}
+nav button.on{background:#235cec;color:#fff;box-shadow:inset 0 1px 0 #fff2,0 3px 10px #070e2e33}
+footer a{border-color:#ffffff26}
+#sidebar :focus-visible{outline-color:white}
+.top{background:#ffffffeb}
+#toolbar{padding-block:24px 20px}
+#toolbar h1{font-size:clamp(26px,2.4vw,34px);letter-spacing:-.05em}
+#toolbar .controls,#toolbar>div:first-child{min-width:0}
+#view .row,.health-actions,.repo-guide{flex-wrap:wrap}
+.card>header h2,.signal,.repo-guide div,.stat,.spec-input{min-width:0;overflow-wrap:anywhere}
+.card,.stat{border-radius:16px}
+.card h2{font-size:17px}
+.stat>b{font-size:clamp(22px,2.2vw,34px);font-weight:690;letter-spacing:-.045em}
+.stat>div{font-weight:600}
+.stat small,.node small,th,.graph,.caps{color:#53657e;fill:#53657e}
+.good{color:#05765d}
+.bad{color:#b63647}
+#view .tag{font-size:12px}
+.health-band,.repo-guide{display:flex;align-items:center;gap:20px;padding:21px 24px;border-radius:16px}
+.health-band{position:relative;overflow:hidden;color:#f7faff;background:linear-gradient(118deg,#0d2b56 7%,#143d84 65%,#1f53bc);isolation:isolate;--ring:#72efd3}
+.health-band.pending{--ring:#9bc5ff}
+.health-band.attention{--ring:#ffbb78}
+.health-band:after{content:"";position:absolute;z-index:-1;right:-14%;top:-200%;width:65%;height:510%;transform:rotate(-24deg);background:repeating-radial-gradient(ellipse at 50% 0%,transparent 0 12px,#bcdbff2b 13px,transparent 14px 18px);mask-image:linear-gradient(90deg,transparent,#000)}
+.gauge{width:80px;height:80px;flex:none;position:relative;display:flex;align-items:center;justify-content:center;flex-direction:column}
+.gauge svg{position:absolute;inset:0;width:100%;height:100%;fill:none;stroke:#ffffff29;stroke-width:6;transform:rotate(-90deg)}
+.gauge circle+circle{stroke:var(--ring);stroke-linecap:round}
+.gauge strong{font-size:24px;font-weight:700;line-height:1.1;letter-spacing:-1px}
+.gauge small{font-size:12px;color:#deebff}
+.signal{flex:1}
+.signal small{font-size:11px;letter-spacing:1.3px;text-transform:uppercase;color:var(--ring);font-weight:700}
+.signal h2{font-size:clamp(19px,1.55vw,24px);font-weight:620;letter-spacing:-.6px;margin:3px 0}
+.signal p{font-size:13.5px;color:#e1ebff;max-width:72ch}
+.health-actions{display:flex;gap:8px;justify-content:end}
+.health-actions button{border:1px solid #afcaff69;color:#fff;background:#0a286445;min-height:42px}
+.health-actions button:hover{background:#092968}
+.health-actions button:first-child{background:#fff;color:#1748af}
+.health-actions button:first-child:hover{background:#e3efff}
+.repo-guide{padding:20px 22px;background:#eef4ff;border:1px solid #d2dffa}
+.repo-guide>svg{height:26px;width:26px;color:#204bc1}
+.repo-guide>div{flex:1 1 240px}
+.repo-guide strong,.spec-input b{font-size:16px;letter-spacing:-.3px}
+.repo-guide p{font-size:13.5px;margin:3px 0 0}
+.repo-guide a,.repo-guide button{padding:10px 17px;min-height:42px;border-radius:9px;display:inline-flex;align-items:center}
+.repo-guide button{color:#1846b6;border-color:#c3d4f8}
+.repo-guide a:hover{text-decoration:none}
+.coverage-grid,.summary-values{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:22px;margin:5px 0 18px}
+.coverage-grid strong,.summary-values b{display:block;font-size:23px;font-weight:650;letter-spacing:-.6px}
+.coverage-grid small,.summary-values small{font-size:13px;color:var(--dim)}
+progress{width:100%;height:7px;display:block;appearance:none;border:none;accent-color:var(--violet);border-radius:8px;overflow:hidden;margin:7px 0}
+progress::-webkit-progress-bar{background:#e6edf7}
+progress::-webkit-progress-value{background:#3164ea;border-radius:8px}
+.coverage-grid div:nth-child(2) progress::-webkit-progress-value{background:#8263e7}
+.coverage-grid div:last-child progress::-webkit-progress-value{background:#099e83}
+.canvas{background-color:#f8fbff;background-image:radial-gradient(#ccdaed .9px,transparent 1px);background-size:16px 16px}
+.flow-start{display:grid;justify-items:center;gap:10px}
+.flow-start svg{width:32px;height:32px;color:var(--violet)}
+.flow-start b{font-size:17px;color:#173463}
+.flow-start p{max-width:54ch}
+.facts{border-top:1px solid var(--line);margin-top:12px;padding-bottom:3px}
+.facts summary{padding:6px 0;overflow-wrap:anywhere}
+.facts details{padding:4px 0 4px 16px;border-left:2px solid #e3ebfa}
+.fact{display:flex;justify-content:space-between;align-items:baseline;gap:18px;color:var(--dim);padding:9px 0;border-bottom:1px solid #eff3f9;overflow-wrap:anywhere}
+.fact strong{color:#132d51;text-align:right;font-weight:600}
+.summary-values{grid-template-columns:repeat(4,minmax(0,1fr));padding:18px 22px;background:#f5f8ff;margin:0}
+.summary-card h3{font-size:16px;margin-bottom:8px}
+.advice{list-style:none;padding:0;margin:0}
+.advice li{border-left:3px solid #e7a032;background:#fffaee;padding:14px 18px;margin:9px 0;border-radius:3px 10px 10px 3px}
+.advice b{display:block;margin:6px 0 2px}
+.hint{padding:12px 16px;background:#fff8ec;color:#734411;border-radius:10px;margin-top:14px}
+.hint button{margin:6px}
+.spec-input{padding:19px;background:#f7faff;border:1px dashed #b9cce9;border-radius:13px}
+.spec-input>svg{color:var(--violet);margin-right:10px}
+.spec-input p{margin:6px 0 16px}
+.spec-input input{background:white;font-size:13px}
+.spec-input input::file-selector-button{font:inherit;background:#eaf0fe;border:none;border-radius:6px;padding:7px 11px;margin-right:10px;color:#1849c7;cursor:pointer}
+.spec-input details{padding-bottom:0}
+.spec-input textarea{font:13px/1.5 Consolas,monospace;background:white;margin-top:10px}
+#trees .two>div{min-width:0}
+@media(min-width:851px){
+  #sidebar{padding-inline:12px}
+  #view .stat small{font-size:12px}
+  #view .spark{bottom:31%;width:30%}
+  #view .stat{container-type:inline-size}
+}
+@media(max-width:1160px){
+  .health-band{gap:14px;padding:18px}
+  .health-actions{flex-direction:column}
+  .gauge{height:70px;width:70px}
+}
+@media(max-width:850px){
+  #sidebar .brand{min-height:60px}
+  #sidebar nav{margin-top:10px}
+  #sidebar button,#sidebar footer a,#view button,#view select,#toolbar button,#toolbar select{min-height:44px}
+  #sidebar button,#sidebar footer a{font-size:13px;white-space:normal;text-align:left}
+  .health-band{display:grid;grid-template-columns:auto minmax(0,1fr)}
+  .health-actions{flex-direction:row;grid-column:1/-1;justify-content:start}
+  .repo-guide,.health-band{padding:17px;gap:12px}
+}
+@media(max-width:650px){
+  .card h2{font-size:15px}
+  #view .stat>b{font-size:22px}
+  .health-band .signal{display:contents}
+  .signal p,.health-actions{grid-column:1/-1}
+  .signal small{grid-column:2;align-self:end;font-size:10px}
+  .signal h2{grid-column:2;align-self:start;margin:0;font-size:18px}
+  .gauge{grid-row:1/3;width:62px;height:62px}
+  .gauge strong{font-size:20px}
+  .health-actions button{flex:1;padding:8px}
+  .coverage-grid,.summary-values{gap:10px}
+  .coverage-grid small,.summary-values small{font-size:12px}
+  .coverage-grid>div{display:flex;flex-direction:column}
+  .coverage-grid strong{margin-top:auto}
+  .summary-values{grid-template-columns:1fr 1fr;padding:14px}
+  .repo-guide a,.repo-guide button{width:100%;justify-content:center}
+  .spec-input{padding:14px}
+  .fact{font-size:13px}
+  .card>header{gap:8px}
+  .card>header .controls{gap:6px}
+  .top .controls{gap:4px}
+  #view .actions{flex-wrap:wrap}
+  #view .controls{flex-wrap:wrap}
+  #view .health-band button{font-size:12px}
+}
+@media(max-width:380px){
+  #stamp{white-space:normal}
+  .top .crumb:after{display:none}
+  #run{padding:6px}
+}

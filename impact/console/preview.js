@@ -5,7 +5,7 @@ const minutes = {'1m':1,'5m':5,'15m':15,'1h':60,'24h':1440,'7d':10080};
 function metrics(requests,failed,p95_ms){
   return {requests,failed,successful:requests-failed,errors_5xx:failed,success_rate:1-failed/requests,
     error_rate:failed/requests,rate_5xx:failed/requests,p95_ms,p99_ms:p95_ms+58,
-    coverage:{mapped:requests,minimum_samples:20},failed_endpoints:[],status_codes:{200:requests-failed,503:failed}};
+    coverage:{identified:requests,mapped:requests,minimum_samples:20,sufficient_samples:requests>=20},failed_endpoints:[],status_codes:{200:requests-failed,503:failed}};
 }
 export function example(window,now=Date.now()){
   const span=minutes[window]*60000, scale=minutes[window]/1440;
@@ -18,7 +18,8 @@ export function example(window,now=Date.now()){
     const observed=metrics(n,f,[142,109,171][i]);
     observed.failed_endpoints=[...new Set(pairs.filter(l=>l.failed).map(l=>l.endpoint))];
     return {subject,observed,baseline:metrics(Math.round(n/1.184),Math.round(n*.003),155),
-      health:{status:'healthy',score:98,active_incidents:0},open_incident_ids:[],slow_endpoints:[]};
+      health:n>=20?{status:'healthy',score:98,active_incidents:0}:{status:'insufficient_data',score:null,active_incidents:0},
+      comparable:n>=20&&Math.round(n/1.184)>=20,open_incident_ids:[],slow_endpoints:[]};
   })});
   const service=group(null,['service']);
   const weights=[38,39,27,54,49,68,58,72,52,64,48,64,39,69,57,84,58,75,56,86];

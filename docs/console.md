@@ -1,5 +1,16 @@
 # Get started with SpecFerry
 
+## Why a score is pending
+
+Open **Overview** and check the environment and time window. A health score needs the policy minimum (20 requests by default) for each service, endpoint or customer separately. Trend comparisons need enough requests in both periods.
+
+- **No traffic** — select a longer window or open **Integrations**. Check the deployed collector’s service ID, ingestion key and environment. Call a monitored route, then refresh Overview. Keep credentials on the server.
+- **Missing customers** — after authentication, associate each request with a stable pseudonymous consumer ID. Link it to an account under **Customers**. A route can have traffic even when customer mapping is incomplete.
+- **Missing field evidence** — configure the collector to observe the relevant field on the authenticated operation. Run another comparison after traffic arrives. Prior reports retain their original evidence.
+- **Missing PR reviews** — connect GitHub under **Integrations** and choose the repository and OpenAPI path. GitHub provides the proposed contract. Runtime metrics come from the collector.
+
+Use **API contracts** to upload two bundled OpenAPI JSON files or paste the specifications. Each file may be up to 1 MB. Inspect the schema trees and analyze the change. Open a finding for its evidence breakdown. Suggested changes are guidance for manual review.
+
 Start at the [homepage](https://api-impact-console.vercel.app/). Choose **Connect your API** to pick Node.js, FastAPI, GitHub or OpenAPI. **Explore demo** opens a read-only preview without credentials. Use [staging](https://api-change-impact-staging.vercel.app/) for tests with separate workspaces and keys. See the [dashboard guide](specferry.md#using-the-dashboard).
 
 The [console](https://api-impact-console.vercel.app/) and [FastAPI reference](https://api-impact-console.vercel.app/docs) share the same origin. The Vercel project `api-impact-console` uses a dedicated Neon database. The existing staging and pilot projects are separate. Use one workspace per API. Only connect contracts and pseudonymous metadata that you have permission to process on the hosted pilot.
