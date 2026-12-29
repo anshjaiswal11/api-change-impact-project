@@ -82,9 +82,14 @@ test('per-request dependency correlation under concurrency, no URLs or cross-tal
     await response.text();
     res.sendStatus(broken?502:200);
   });
-  app.get('/retry',(req,res)=>{
-    for(let i=0;i<12;i++)http.get(upstream+'/private-fault',r=>r.resume());
-    setTimeout(()=>res.sendStatus(200),80);
+  app.get('/retry',async(req,res)=>{
+    await Promise.all(Array.from({length:12},()=>new Promise((resolve,reject)=>{
+      http.get(upstream+'/private-fault',r=>{
+        r.once('end',resolve).once('error',reject);
+        r.resume();
+      }).once('error',reject);
+    })));
+    res.sendStatus(200);
   });
   const url=await server(t,app);
   await Promise.all(Array.from({length:40},(_,i)=>fetch(url+'/sync/'+(i%2?'fault':'healthy'))));
@@ -100,7 +105,8 @@ test('per-request dependency correlation under concurrency, no URLs or cross-tal
   }
   assert.equal(events.at(-1).diagnostics.dependencies.length,8);
   assert.equal(events.at(-1).diagnostics.omitted_calls,4);
-  assert.doesNotMatch(JSON.stringify(events),/private-|127\.0|fault|healthy/);
+  // A duration such as 127.025 ms also starts with "127.0". Check the actual host.
+  assert.doesNotMatch(JSON.stringify(events),/private-|127\.0\.0\.1|localhost|https?:\/\/|fault|healthy/);
 });
 test('configuration rejects unsafe destinations and raw IDs without pseudonymization',async t=>{
   const {config}=await sink(t);
@@ -156,9 +162,12 @@ test('local reviewed checks deduplicate overlapping failures and never export va
   }
   await agent.close();
   const counts=events.filter(e=>e.counts);
-  assert.equal(counts.length,1);
-  assert.equal(counts[0].counts.baseline_valid,2);
-  assert.equal(counts[0].counts.would_fail,2);
-  assert.equal(Object.keys(counts[0].counts.by_rule).length,2);
+  // Requests may cross a minute boundary or a scheduled batch flush.
+  assert.equal(counts.reduce((n,e)=>n+e.counts.baseline_valid,0),2);
+  assert.equal(counts.reduce((n,e)=>n+e.counts.would_fail,0),2);
+  for(const e of counts){
+    assert.equal(Object.keys(e.counts.by_rule).length,2);
+    for(const rule of review.rules)assert.equal(e.counts.by_rule[rule.change_id],e.counts.baseline_valid);
+  }
   assert.doesNotMatch(JSON.stringify(events),/private-field|x-version/);
 });
