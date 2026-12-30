@@ -81,6 +81,14 @@ Choose **Compare manually** on a new workspace. This path remains available for 
 
 Workspace admin access is required for `GET`, `PUT` and `DELETE /v3/tenants/{tenant_id}/connection` and `POST /v3/tenants/{tenant_id}/connection/import`. Import pins a public IPv4 address for TLS, refuses redirects, query parameters, credentials and custom ports, and checks document limits. Use a network egress policy as an additional boundary. One saved configuration per workspace holds repository, PR number, path, optional public API URL and the last linked report ID. Each analysis is persisted independently. If saving settings fails, check **Release reviews**. **Disconnect** forgets settings. Remove the collector and revoke credentials separately to stop ingestion. A different API needs a new workspace because historical evidence is scoped by service and environment.
 
+## Runtime triage API
+
+Use the existing tenant runtime read credentials and service/environment scope. No new collector configuration or database migration is required.
+
+- `GET /v3/tenants/{tenant_id}/runtime/issues` accepts the usual metrics filters, `search` (up to 120 characters), `category` (all, new, client, server, unrecovered) and `sort` (events, customers, last_seen). Search only by non-sensitive route or diagnostic labels. The server filter includes network failures. Results group by operation, API version, error category, HTTP status and optional fingerprint. Each group includes ten equal time buckets, at most 20 account IDs and up to five upstream aliases with errors. Account totals cover mapped accounts only. Dependency diagnostics require collector support.
+- `GET /v3/tenants/{tenant_id}/runtime/metrics/endpoints` accepts `sort` (name by default, requests, failed, latency). Sorting applies before pagination. Metrics include `latency_distribution` with inclusive upper bounds of 50, 100, 250, 500, 1000 and 2500 ms, then an unbounded final bucket.
+- Use `limit` (1–100) and `offset` for both routes. Supply the same UTC `end` for consistent window boundaries while paging. Results reflect retained telemetry at query time. Narrow the window or scope if more than 10,000 groups match.
+
 ## Sandbox checks
 
 1. Choose **Run test → 503 errors & latency spike → Send test traffic**. The client submits 480 synthetic request observations over ten minutes, then evaluates the five-minute policy. The overview compares two rolling windows. Counts drift as the clock advances. Switch the chart between p95, volume and 5xx rate. The dashboard API accepts an optional `window` and returns 20 equal time buckets with coverage across both periods. Changing the view leaves the evaluation policy unchanged.

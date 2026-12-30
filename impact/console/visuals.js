@@ -62,10 +62,11 @@ export function stats(d,icon){
 }
 
 export function plot(data,key){
-  const format=v=>key==='p95_ms'?Math.round(v)+'ms':key==='rate_5xx'?percentage(v):compact(Math.round(v));
+  const rate=key==='rate_5xx'||key==='error_rate';
+  const format=v=>key==='p95_ms'?Math.round(v)+'ms':rate?percentage(v):compact(Math.round(v));
   const values=data.map(m=>m.requests?m[key]:null);
   if(!values.some(v=>v!=null))return '<div class="empty">No requests recorded in either period.</div>';
-  const peak=Math.max(...values.filter(v=>v!=null),key==='rate_5xx'?0.01:4);
+  const peak=Math.max(...values.filter(v=>v!=null),rate?0.01:4);
   const step=10**(Math.floor(Math.log10(peak))-1);
   const top=Math.ceil(peak/(4*step))*4*step;
   const {paths,coords}=line(values,530,160*peak/top,true);

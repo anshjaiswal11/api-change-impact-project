@@ -36,6 +36,16 @@ class MetricsQuery(Scope):
     offset: int = Field(0, ge=0, le=250000)
 
 
+class IssueQuery(MetricsQuery):
+    search: str = Field("", max_length=120)
+    category: Literal["all", "server", "client", "new", "unrecovered"] = "all"
+    sort: Literal["events", "customers", "last_seen"] = "events"
+
+
+class EndpointQuery(MetricsQuery):
+    sort: Literal["name", "requests", "failed", "latency"] = "name"
+
+
 class Weights(StrictModel):
     success: Ratio = 0.30
     server_errors: Ratio = 0.20

@@ -1,3 +1,4 @@
+import {monitoring} from './monitor.js';
 import {authenticate,restoreBackup,resume,logout,watchSession,rememberView,previousView} from './session.js';
 import {facts,readable,healthBand,sampleState,reportOverview,nextStep} from './insights.js';
 import {parseContract} from './github.js';
@@ -17,6 +18,8 @@ import {environment, selectEnvironment, tenant, service, serviceId, runtime, sco
 
 const $ = id => document.getElementById(id);
 const paths = {
+  Issues:'M4 4h16v16H4z M8 9h8 M8 13h5 M8 17h3',
+  Endpoints:'M8 5h13 M8 12h13 M8 19h13 M3 5h1 M3 12h1 M3 19h1',
   Investigate:'M10 3a7 7 0 1 0 0 14 7 7 0 1 0 0-14 M15 15l6 6 M5 10h3l1-3 2 6 1-3h3',
   Traffic:'M4 5h5v5H4z M15 14h5v5h-5z M9 7h6a3 3 0 0 1 3 3v4 M6 10v4a3 3 0 0 0 3 3h6',
   Layers:'M12 2 2 7l10 5 10-5z M2 12l10 5 10-5 M2 17l10 5 10-5',
@@ -53,7 +56,7 @@ $('refresh').innerHTML=icon('Refresh');
 const nav = document.querySelector('nav');
 const labels={Traffic:'Traffic flow',History:'Release reviews',Workspace:'Settings',Connect:'Integrations',Contracts:'API contracts'};
 const groups={Overview:'Workspace',Contracts:'Change impact',Investigate:'Monitoring',Connect:'Manage'};
-const pages=['Overview','Traffic','Customers','Contracts','History','Investigate','Incidents','Alerts','Connect','Workspace'];
+const pages=['Overview','Issues','Endpoints','Traffic','Customers','Contracts','History','Investigate','Incidents','Alerts','Connect','Workspace'];
 nav.innerHTML=pages.map(name=>(groups[name]?`<h3>${groups[name]}</h3>`:'')+`<button data-page="${name}">${icon(name)}${labels[name]||name}</button>`).join('');
 const esc = value => String(value ?? '—').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const pct = value => value == null ? '—' : (value*100).toFixed(1)+'%';
@@ -66,7 +69,7 @@ const status = value => tag(readable(value), ['healthy','resolved','closed','suc
 const details=(title,obj)=>facts(title,obj,esc);
 let githubState;
 const heading = (title,hint) => `<div><h1>${title}</h1><p>${hint}</p></div>`;
-const action = (text,cmd,id='') => `<button data-cmd="${cmd}" data-id="${esc(id)}">${esc(text)}</button>`;
+const action = (text,cmd,id='') => `<button type="button" data-cmd="${cmd}" data-id="${esc(id)}">${esc(text)}</button>`;
 const card = (name,body,side='') => `<article class="card"><header><h2>${esc(name)}</h2>${side}</header>${body}</article>`;
 const table = (columns,rows,empty='No records yet.') => rows.length ?
   `<div class="overflow"><table><thead><tr>${columns.map(c=>`<th>${c}</th>`).join('')}</tr></thead><tbody>${rows.map(row=>`<tr>${row.map((item,i)=>`<td class="${i===0?'wrap':''}">${item}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` :
@@ -156,6 +159,9 @@ function mode(value) {
   receipt=null;
   selectEnvironment(value);
   $('window').value=value==='production'||keys.demo===false?'24h':'5m';
+  inbox=resources=null;
+  Object.assign(filter,{offset:0,search:'',category:'all',sort:'events'});
+  resourceFilter.offset=0;
   report=draft=dashboard=focus=null;
   recent=[];
   $('workspaceMode').textContent=value==='production'?'Live API · Production':keys.demo===false?'Sandbox · Test API':'Sandbox · Synthetic data';
@@ -436,7 +442,7 @@ function renderFlow(expanded){
 }
 function trend(){
   return card('Traffic trends','<div class="pad" id="plot">'+chart()+'</div>',
-    '<select id="metric" aria-label="Chart metric"><option value="requests">Requests</option><option value="p95_ms">P95 latency</option><option value="rate_5xx">5xx rate</option></select>');
+    '<select id="metric" aria-label="Chart metric"><option value="requests">Requests</option><option value="p95_ms">P95 latency</option><option value="error_rate">Error rate</option><option value="rate_5xx">5xx rate</option></select>');
 }
 function changeList(){
   const list=preview?examples.map(([label,route,,,state],i)=>[label,route,state,'example',i]):
@@ -452,11 +458,84 @@ function scopeHint(items,scope){
   const wider=key==='7d'?'':action(key==='24h'?'Try 7 days':'Try 24 hours','widen',key==='24h'?'7d':'24h');
   return '<div class="pad"><p>Each '+scope+' needs '+num(sparse.observed.coverage.minimum_samples)+' requests of its own in the selected window. Service totals can be higher.</p>'+wider+'</div>';
 }
-function endpoints(){
-  const rows=dashboard.endpoint.items.map(({subject,observed:m,health})=>[
-    tag(subject.split(' ')[0],'green')+`<code>${esc(subject.slice(subject.indexOf(' ')+1))}</code>`,num(m.requests),pct(m.error_rate),ms(m.p95_ms),ms(m.p99_ms),healthLabel(m,health)]);
-  return '<div id="endpoints">'+card('Endpoints',table(['Operation','Requests','Error rate','P95','P99','Health'],rows,'Waiting for requests in this window.')+scopeHint(dashboard.endpoint.items,'endpoint'),action('View customers','customers'))+'</div>';
+let inbox,resources;
+const filter={category:'all',sort:'events',search:'',offset:0};
+const resourceFilter={sort:'requests',offset:0};
+const monitor=monitoring({esc,num,pct,ms,time,card,action,tag,icon});
+const options=(pairs,current)=>pairs.map(([key,label])=>`<option value="${key}" ${key===current?'selected':''}>${label}</option>`).join('');
+function pagination(result,offset,cmd){
+  if(!offset&&!result.next_offset)return '';
+  return `<div class="row pad"><span>${num(offset+1)}–${num(offset+result.items.length)} of ${num(result.total)}</span><div class="controls">
+    ${offset?action('Previous',cmd,Math.max(0,offset-20)):''}${result.next_offset?action('Next',cmd,result.next_offset):''}</div></div>`;
 }
+async function fetchIssues(summary=false){
+  const windowKey=$('window').value;
+  const criteria=summary?{limit:3,end:dashboard.as_of}:{...filter,limit:20};
+  if(!preview)return rt('/issues',undefined,undefined,'&'+new URLSearchParams({window:windowKey,...criteria}));
+  const sample=summary?dashboard:example(windowKey,previewTime);
+  const items=sample.issues.filter(p=>{
+    if(['new','client'].includes(criteria.category))return false;
+    return (p.operation+' '+p.api_version+' '+p.category+' '+p.status_code).toLowerCase().includes((criteria.search||'').toLowerCase());
+  });
+  if(criteria.sort==='last_seen')items.sort((a,b)=>Date.parse(b.last_seen)-Date.parse(a.last_seen));
+  if(criteria.sort==='customers')items.sort((a,b)=>b.affected_accounts-a.affected_accounts);
+  return {items,total:items.length,start:sample.timeline[10].start,end:sample.as_of,requests:sample.service.items[0].observed.requests};
+}
+async function issues(){
+  inbox=await fetchIssues();
+  if(filter.offset&&!inbox.items.length){
+    filter.offset=0;
+    inbox=await fetchIssues();
+  }
+  const categories=[['all','All issues'],['new','New this period'],['server','Server & network'],['client','Client errors'],['unrecovered','No later success']];
+  const sorting=[['events','Most failures'],['customers','Most accounts'],['last_seen','Last seen']];
+  const controls=`<form class="issue-tools" id="issueSearch">
+    <input type="search" aria-label="Search issues" placeholder="Search route, status, version or error" maxlength="120" value="${esc(filter.search)}">
+    <select aria-label="Issue type" id="issueType">${options(categories,filter.category)}</select>
+    <select aria-label="Issue order" id="issueOrder">${options(sorting,filter.sort)}</select>
+    <button class="primary" type="submit">Search</button>${action('Reset','reset-issues')}</form>`;
+  return heading('Issues','Repeated failures are grouped by endpoint, version, status and error fingerprint.')+
+    card(num(inbox.total)+(inbox.total===1?' group':' groups'),controls+monitor.issueList(inbox)+pagination(inbox,filter.offset,'issue-page'),
+      tag(num(inbox.requests)+' requests'))+
+    '<p class="small">New groups were absent from the previous window with enough baseline traffic. Account counts include mapped customers only.</p>';
+}
+function endpointTable(result){
+  const rows=result.items.map(({subject,observed:m,health},i)=>[
+    `<button type="button" class="route-link" data-cmd="resource" data-id="${i}">${tag(subject.split(' ')[0],'green')}<code>${esc(subject.slice(subject.indexOf(' ')+1))}</code></button>`,num(m.requests),
+    num(m.failed),pct(m.error_rate),ms(m.p95_ms),ms(m.p99_ms),healthLabel(m,health)]);
+  return table(['Operation','Requests','Failed','Error rate','P95','P99','Health'],rows,'Waiting for requests in this window.')+scopeHint(result.items,'endpoint');
+}
+function endpoints(){
+  resources=dashboard.endpoint;
+  return '<div id="endpoints">'+card('Endpoints',endpointTable(resources),action('Explore endpoints','page','Endpoints'))+'</div>';
+}
+async function endpointPage(){
+  const windowKey=$('window').value;
+  if(preview){
+    resources=example(windowKey,previewTime).endpoint;
+    const key=resourceFilter.sort==='latency'?'p95_ms':resourceFilter.sort;
+    resources.items.sort((a,b)=>key==='name'?a.subject.localeCompare(b.subject):b.observed[key]-a.observed[key]);
+  }else resources=await rt('/metrics/endpoints',undefined,undefined,'&'+new URLSearchParams({window:windowKey,...resourceFilter,limit:20}));
+  if(resourceFilter.offset&&!resources.items.length){resourceFilter.offset=0;return endpointPage();}
+  const sorts=[['requests','Most requests'],['failed','Most failures'],['latency','Slowest P95'],['name','Route name']];
+  return heading('Endpoints','Select a route to see response codes, latency and affected customers.')+
+    card('Operations · '+num(resources.total??resources.items.length),endpointTable(resources)+pagination(resources,resourceFilter.offset,'resource-page'),
+      `<select aria-label="Endpoint order" id="resourceOrder">${options(sorts,resourceFilter.sort)}</select>`);
+}
+function openPanel(title,body){
+  $('panelTitle').textContent=title;
+  $('panelBody').innerHTML=body;
+  $('inspector').showModal();
+  $('inspector').scrollTop=0;
+}
+function applyIssueFilters(){
+  filter.category=$('issueType').value;
+  filter.sort=$('issueOrder').value;
+  filter.search=$('issueSearch').querySelector('input').value.trim();
+  filter.offset=0;
+  return load('Issues');
+}
+
 function healthLabel(observed,health){
   if(health.score!=null)return status(health.status);
   const state=sampleState({observed,health});
@@ -499,10 +578,13 @@ function monitorGuide(){
 }
 function overview(){
   const pair=dashboard.service.items[0], empty=!pair.observed.requests;
-  const charts=empty?'':'<div class="charts">'+trend()+changeList()+'</div>';
-  return integrationNotice()+monitorGuide()+(empty?githubGuide():'')+
-    (empty?changeList():stats(dashboard,icon)+renderFlow(false)+charts)+
-    '<div id="detail"></div>'+(empty?'':endpoints())+coveragePanel(pair)+(empty?'':githubGuide());
+  const detail='<div id="detail"></div>';
+  const intro=integrationNotice()+monitorGuide();
+  if(empty)return intro+githubGuide()+changeList()+detail+coveragePanel(pair);
+  return intro+stats(dashboard,icon)+
+    '<div class="charts service-charts">'+trend()+monitor.queue(inbox)+'</div>'+
+    endpoints()+'<div class="charts">'+card('Latency distribution','<div class="pad">'+monitor.distribution(pair.observed)+'</div>')+changeList()+'</div>'+
+    detail+coveragePanel(pair)+githubGuide();
 }
 function traffic(){
   const links=dashboard.flow.links.filter(l=>!focus||l[['customer','endpoint'][focus.side]]===focus.id);
@@ -784,10 +866,17 @@ async function load(page=current) {
     }
   }
   if(github)githubState=await github;
+  if(page==='Overview'){
+    const m=dashboard.service.items[0].observed;
+    inbox={requests:m.requests,total:0,items:[]};
+    if(m.failed){
+      try{inbox=await fetchIssues(true);}catch{inbox=null;} // Keep the remaining metrics visible on failure.
+    }
+  }
   if(focus&&(!['Overview','Traffic'].includes(page)||!dashboard?.flow.links.some(l=>l[['customer','endpoint'][focus.side]]===focus.id)))focus=null;
   if(current!==page){investigationOffset=0;investigationVersion='';}
-  const render={Investigate:investigate,Traffic:traffic,Connect:live.render,Overview:overview,Customers:customers,Incidents:incidents,Alerts:alerts,Contracts:contracts,History:historyPage,Workspace:workspace};
-  const content=preview&&!['Overview','Traffic','Customers','Contracts'].includes(page)?samplePage(page):await render[page]();
+  const render={Issues:issues,Endpoints:endpointPage,Investigate:investigate,Traffic:traffic,Connect:live.render,Overview:overview,Customers:customers,Incidents:incidents,Alerts:alerts,Contracts:contracts,History:historyPage,Workspace:workspace};
+  const content=preview&&!['Overview','Traffic','Customers','Contracts','Issues','Endpoints'].includes(page)?samplePage(page):await render[page]();
   current=page;
   const toolbar=$('toolbar');
   if(toolbar.firstElementChild!==$('pageTitle'))toolbar.firstElementChild.remove();
@@ -811,7 +900,7 @@ async function load(page=current) {
     }
   }
   if($('metric'))$('metric').value=graph;
-  $('period').hidden=!runtimePage&&!(page==='Investigate'&&!preview);
+  $('period').hidden=!runtimePage&&!['Issues','Endpoints'].includes(page)&&!(page==='Investigate'&&!preview);
   $('toolbar').hidden=!['Overview','Traffic'].includes(page);
   $('pageTitle').textContent=page==='Overview'?'API overview':'Traffic flow';
   $('pageName').textContent=labels[page]||page;
@@ -865,6 +954,20 @@ function showDetail(content) {
   $('detail').scrollIntoView({block:'nearest'});
 }
 async function command(cmd,id){
+  if(cmd==='issue')return openPanel('Issue details',monitor.issueDetail(inbox,Number(id),names,preview));
+  if(cmd==='resource')return openPanel('Endpoint performance',monitor.resource(resources.items[Number(id)]));
+  if(cmd==='related'||cmd==='reset-issues'){
+    Object.assign(filter,{offset:0,search:cmd==='related'?id.slice(0,120):'',category:'all',sort:'events'});
+    await load('Issues');
+    window.scrollTo(0,0);
+    return;
+  }
+  if(cmd==='issue-page'||cmd==='resource-page'){
+    (cmd==='issue-page'?filter:resourceFilter).offset=Number(id);
+    await load();
+    window.scrollTo(0,0);
+    return;
+  }
   if(cmd==='start-github'&&preview){
     setup='github';
     await access;
@@ -889,9 +992,8 @@ async function command(cmd,id){
       const target=grouped(dashboard.flow.links,['customer','endpoint'][side])[i].id;
       focus=focus?.side===side&&focus.id===target?null:{side,id:target};
     }else focus=null;
-    if(current!=='Traffic'&&current!=='Overview')return load('Traffic');
-    if(current==='Traffic')view.innerHTML=traffic();
-    else view.querySelector('.flow').outerHTML=renderFlow(false);
+    if(current!=='Traffic')return load('Traffic');
+    view.innerHTML=traffic();
     return;
   }
   if(cmd==='tree')return showTree();
@@ -970,12 +1072,13 @@ async function command(cmd,id){
     showDetail(card(item.summary,`<div class="pad"><p>${esc(item.evidence.hypothesis)}</p>${details('Incident evidence',item.evidence)}</div>`));
     return;
   }
-  if(cmd==='create') {
-    const a=dashboard.active_anomalies.find(a=>a.anomaly_id===id);
-    promptForm('New incident',`<label>Summary<textarea required name="summary" maxlength="800">${a?esc(a.metric+' · '+a.group+' '+a.subject):''}</textarea></label>
+  if(cmd==='create'||(cmd==='issue-create'&&!preview)) {
+    const issue=cmd==='issue-create'?inbox.items[Number(id)]:null;
+    const a=!issue&&dashboard?.active_anomalies.find(a=>a.anomaly_id===id);
+    promptForm('New incident',`<label>Summary<textarea required name="summary" maxlength="800">${issue?esc((monitor.issueTitle(issue)+' · '+issue.operation).slice(0,800)):a?esc(a.metric+' · '+a.group+' '+a.subject):''}</textarea></label>
       <label>Severity<select name="severity">${['low','medium','high','critical'].map(s=>`<option ${(a?.severity||'medium')===s?'selected':''}>${s}</option>`).join('')}</select></label><p>Keep credentials and personal information out of notes.</p>`,
       'Create incident',async data=>{
-        await rt('/incidents',{...data,anomaly_ids:id?[id]:[]});
+        await rt('/incidents',{...data,affected_endpoints:issue?[issue.operation.slice(issue.operation.indexOf(' ')+1)]:[],anomaly_ids:a?[id]:[]});
         return ['Incidents','Incident saved with its evidence snapshot.'];
       });
     return;
@@ -1012,10 +1115,20 @@ async function command(cmd,id){
   }
 }
 $('run').onclick=test;
-$('window').onchange=$('refresh').onclick=()=>work(()=>{investigationOffset=0;return load();});
+$('window').onchange=$('refresh').onclick=()=>work(()=>{filter.offset=resourceFilter.offset=investigationOffset=0;return load();});
 nav.onclick=e=>{
   const page=e.target.closest('[data-page]')?.dataset.page;
   if(page) work(async()=>{if(matchMedia('(max-width:850px)').matches)document.body.classList.remove('toggled');await load(page);window.scrollTo(0,0);});
+};
+$('panelClose').onclick=()=>$('inspector').close();
+$('panelBody').onclick=e=>{
+  const b=e.target.closest('[data-cmd]');
+  if(!b)return;
+  $('inspector').close();
+  work(()=>command(b.dataset.cmd,b.dataset.id));
+};
+view.onsubmit=e=>{
+  if(e.target.id==='issueSearch'){e.preventDefault();work(applyIssueFilters);}
 };
 view.onclick=e=>{
   const button=e.target.closest('[data-cmd]');
@@ -1024,6 +1137,8 @@ view.onclick=e=>{
 view.onchange=e=>{
   pauseRedirect();
   const input=e.target;
+  if(['issueType','issueOrder'].includes(input.id))return work(applyIssueFilters);
+  if(input.id==='resourceOrder')return work(()=>{resourceFilter.sort=input.value;resourceFilter.offset=0;return load();});
   if(current==='Connect')live.change(input);
   if(input.id==='metric'){graph=input.value;$('plot').innerHTML=chart();}
   const id=input.dataset.spec;

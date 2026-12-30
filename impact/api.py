@@ -266,7 +266,7 @@ def create_app(
     def dashboard_asset(asset: str):
         if asset not in {
             "app.js", "style.css", "sandbox.js", "connect.js", "github.js",
-            "visuals.js", "preview.js", "reviews.js", "insights.js", "landing.js", "landing.css", "session.js",
+            "visuals.js", "preview.js", "reviews.js", "insights.js", "landing.js", "landing.css", "session.js", "monitor.js",
             "ferry780.webp", "ferry1600.webp", "dm.woff2", "news.woff2",
             "dm-sans-license.txt", "newsreader-license.txt", "mark.svg",
         }:

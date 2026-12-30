@@ -36,6 +36,12 @@ For both drivers, supply `API_IMPACT_TEST_DATABASE_URL` pointing at an isolated 
 
 ## Using the dashboard
 
+**Overview** shows the service health assessment, request and error trends, the three largest failure groups, endpoint metrics, latency distribution and recent contract changes. Select a failure to see when it started in this window, affected accounts, upstream errors on the same requests and suggested checks. **Create incident** opens a prefilled form. Review the summary and severity before saving. Incidents track the route template, which can cover more than one HTTP method or version.
+
+**Issues** searches route templates, HTTP codes, versions and error groups. Filter for new problems or consumers with no later success. New means absent from the preceding equal period with enough route and version traffic and consistent sampling. A later 2xx counts only after that consumer’s last failure in the group, on the same route, method and version. Anonymous requests cannot establish recovery. Upstream errors are correlations. Confirm the cause separately.
+
+**Endpoints** ranks operations by traffic, failure count, P95 latency or route name. Select a route for response counts, a latency histogram, affected accounts and related issues. The first ten operations on Overview are a subset. Use Endpoints to explore all pages.
+
 Use **Sign up free** or **Sign in** on the homepage. **Explore demo** opens a read-only example with synthetic data calculated in the browser. **Open a workspace file** accepts an existing backup for this origin. Refresh restores a signed-in workspace and its dashboard view. See [session lifetime and sign-out](console.md#returning-to-a-workspace). Press Ctrl+K to find pages and previously loaded customers or endpoints.
 
 Use **Customers → Add customer → Link consumer** to associate the collector's opaque ID with an organization in the selected environment. **Traffic flow** groups observed requests by mapped account and endpoint, including a separate unmapped group. The dashboard returns the 100 busiest pairs and an omitted-request count. Each side of the diagram shows up to three nodes. Select a node to filter the opposite side and the route table. The trend chart covers two periods. The dashed divider separates the previous and current periods. Rate changes are in percentage points.

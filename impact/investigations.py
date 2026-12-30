@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 
 from .business_store import BusinessLimit
 from .runtime_metrics import comparable_sampling, comparison, group_samples, windows
-from .runtime_models import MetricsQuery, SECONDS
+from .runtime_models import IssueQuery, MetricsQuery, SECONDS
 from .runtime_store import RuntimeSession, Sample
 
 
@@ -81,12 +81,15 @@ def _dependency_rows(samples: list[Sample], minimum: int) -> list[dict]:
                                          r["api_version"] or "", r["dependency"]))
 
 
-def investigate(session: RuntimeSession, query: MetricsQuery, end: datetime) -> dict:
+def _samples(session: RuntimeSession, query: MetricsQuery, end: datetime):
     span = timedelta(seconds=SECONDS[query.window])
     start = end - span
     samples = session.samples(start - span, end, query, diagnostics=True)
     before, after = windows(samples, end, query.window)
-    minimum = session.policy.min_samples
+    return before, after, start
+
+
+def _problems(before, after, minimum, query: MetricsQuery, start: datetime, end: datetime):
     previous = Counter(_group(r) for r in before if r.failed)
     totals = Counter((r.endpoint, r.version) for r in after)
     prior_totals = Counter((r.endpoint, r.version) for r in before)
@@ -100,7 +103,61 @@ def investigate(session: RuntimeSession, query: MetricsQuery, end: datetime) -> 
         raise BusinessLimit("Narrow the query to 10,000 failure groups or fewer.")
     issues = sorted(failures, key=lambda k: (-len(failures[k]), str(k)))
     page = slice(query.offset, query.offset + query.limit)
-    problems = [_problem(k, failures[k], previous, successes, totals, prior_totals, minimum) for k in issues[page]]
+    if not isinstance(query, IssueQuery):
+        return [_problem(k, failures[k], previous, successes, totals, prior_totals, minimum)
+                for k in issues[page]], len(issues)
+
+    # Filter and rank across all groups before pagination. Only aggregate detail for the visible page.
+    rates = defaultdict(set)
+    for row in before + after:
+        rates[row.endpoint, row.version].add(row.sampling)
+    term = query.search.casefold().strip()
+    matches = []
+    for key in issues:
+        rows = failures[key]
+        problem = _problem(key, rows, previous, successes, totals, prior_totals, minimum)
+        if len(rates[key[:2]]) > 1:
+            problem["absent_from_previous_window"] = None
+        client = 400 <= (key[3] or 0) < 500
+        if query.category == "client" and not client or query.category == "server" and client:
+            continue
+        if query.category == "new" and not problem["absent_from_previous_window"]:
+            continue
+        if query.category == "unrecovered" and not problem["consumers_without_later_success"]:
+            continue
+        if term and term not in " ".join(str(v) for v in (*key, problem["exception"]) if v is not None).casefold():
+            continue
+        matches.append((key, problem))
+    if query.sort != "events":
+        field = "affected_accounts" if query.sort == "customers" else "last_seen"
+        matches.sort(key=lambda item: item[1][field], reverse=True)
+    result = []
+    for key, item in matches[page]:
+        buckets = [0] * 10
+        upstream = Counter()
+        for row in failures[key]:
+            buckets[min(9, int(10 * ((row.at - start) / (end - start))))] += 1
+            if row.diagnostics and row.diagnostics.tracking:
+                upstream.update({c.alias for c in row.diagnostics.dependencies if c.error or (c.status_code or 0) >= 400})
+        result.append(dict(item, occurrences=buckets, upstream_failures=[
+            {"alias": alias, "requests": count} for alias, count in upstream.most_common(5)]))
+    return result, len(matches)
+
+
+def issue_inbox(session: RuntimeSession, query: IssueQuery, end: datetime) -> dict:
+    before, after, start = _samples(session, query, end)
+    items, total = _problems(before, after, session.policy.min_samples, query, start, end)
+    stop = query.offset + query.limit
+    return dict(items=items, total=total, start=start, end=end, requests=len(after),
+                next_offset=stop if stop < total else None)
+
+
+def investigate(session: RuntimeSession, query: MetricsQuery, end: datetime) -> dict:
+    before, after, start = _samples(session, query, end)
+    span = end - start
+    minimum = session.policy.min_samples
+    page = slice(query.offset, query.offset + query.limit)
+    problems, total_problems = _problems(before, after, minimum, query, start, end)
     dependency = _dependency_rows(after, minimum)
     prior = group_samples(before, "endpoint")
     current = group_samples(after, "endpoint")
@@ -139,8 +196,8 @@ def investigate(session: RuntimeSession, query: MetricsQuery, end: datetime) -> 
                                 auth_failures=sum(r.status in (401, 403) for r in after),
                                 validation_responses=sum(r.status in (400, 422) for r in after)),
                 operations=inventory, problems=problems, dependencies=dependency[page],
-                total_operations=len(operations), total_problems=len(issues), total_dependencies=len(dependency),
-                next_offset=page.stop if max(len(issues), len(operations), len(dependency)) > page.stop else None,
+                total_operations=len(operations), total_problems=total_problems, total_dependencies=len(dependency),
+                next_offset=page.stop if max(total_problems, len(operations), len(dependency)) > page.stop else None,
                 interpretation="Observed samples only. Co-failures do not establish cause. Later success does not prove resolution.")
 
 

@@ -317,6 +317,15 @@ def diagnostics(session: RuntimeSession, query: MetricsQuery, end: datetime,
     before, after = windows(samples, end, query.window)
     older, newer = group_samples(before, query.group_by), group_samples(after, query.group_by)
     keys = sorted(older.keys() | newer.keys())
+    order = getattr(query, "sort", "name")
+    if query.group_by == "endpoint" and order != "name":
+        def rank(key):
+            rows = newer.get(key, [])
+            if order == "latency":
+                times = sorted(r.duration for r in rows)
+                return times[(95 * len(times) - 1) // 100] if times else -1
+            return sum(r.failed for r in rows) if order == "failed" else len(rows)
+        keys.sort(key=rank, reverse=True)
     if query.group_by == "service":
         keys = ["service"]
     incidents = incidents_at(session, end)

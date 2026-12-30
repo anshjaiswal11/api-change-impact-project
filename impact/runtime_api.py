@@ -11,11 +11,11 @@ from .runtime_engine import (
     budget, create_incident, deployment_comparison, diagnostics, evaluate, review_record, technical_report, timeline, traffic_flow, update_incident,
 )
 from .runtime_models import (
-    Alert, Anomaly, Delivery, Deployment, Incident, IncidentInput, IncidentPatch, MetricsQuery, Objectives, Policy,
+    Alert, Anomaly, Delivery, Deployment, EndpointQuery, Incident, IncidentInput, IncidentPatch, IssueQuery, MetricsQuery, Objectives, Policy,
     Resolve, Review, Scope, SECONDS, Window,
 )
 from .runtime_store import RuntimeStore
-from .investigations import investigate, observed_contract
+from .investigations import investigate, issue_inbox, observed_contract
 
 
 def utcnow():
@@ -55,7 +55,7 @@ def add_runtime_routes(router: APIRouter, evidence, role, admin, adapters=None) 
                     **diagnostics(session, query, query.end or now)}
 
     @api.get("/metrics/endpoints")
-    def endpoints(tenant_id: OpaqueId, query: Filters) -> dict:
+    def endpoints(tenant_id: OpaqueId, query: Annotated[EndpointQuery, Query()]) -> dict:
         return metrics(tenant_id, query.model_copy(update={"group_by": "endpoint"}))
 
     @api.get("/metrics/consumers")
@@ -76,6 +76,10 @@ def add_runtime_routes(router: APIRouter, evidence, role, admin, adapters=None) 
     @api.get("/investigations")
     def problems(tenant_id: OpaqueId, query: Filters) -> dict:
         return investigation(tenant_id, query, investigate)
+
+    @api.get("/issues")
+    def issues(tenant_id: OpaqueId, query: Annotated[IssueQuery, Query()]) -> dict:
+        return investigation(tenant_id, query, issue_inbox)
 
     @api.get("/observed-openapi")
     def inventory(tenant_id: OpaqueId, query: Filters) -> dict:

@@ -480,3 +480,66 @@ progress::-webkit-progress-value{background:#3164ea;border-radius:8px}
   .top .crumb:after{display:none}
   #run{padding:6px}
 }
+/* Service overview and issue triage */
+#detail:empty{display:none}
+button.route-link{background:transparent;border:0;padding:4px 0;box-shadow:none;text-align:left;color:var(--violet);white-space:normal}
+.route-link code{color:inherit;text-decoration:underline;text-decoration-color:#c8d7f7;text-underline-offset:3px;overflow-wrap:anywhere}
+.route-link:hover code{text-decoration-color:currentColor}
+.issue-list{border-radius:0 0 15px 15px;overflow:hidden}
+@media(min-width:761px){
+  .health-band{padding:14px 20px;gap:16px}
+}
+.issue-tools{display:grid;grid-template-columns:minmax(180px,1fr) repeat(4,auto);gap:10px;padding:16px 20px;border-bottom:1px solid var(--line)}
+.issue-tools input,.issue-tools select{min-width:0}
+.issue-row,.mini-bars,.latency-bars>div,.monitor-values{display:grid;align-items:center}
+button.issue-row{width:100%;text-align:left;grid-template-columns:34px minmax(0,1fr) 16% 76px 76px 16px;gap:16px;border:0;border-radius:0;background:white;box-shadow:none;color:inherit;padding:16px 20px;white-space:normal;font-weight:500}
+button.issue-row+button.issue-row{border-top:1px solid #e9eef5}
+button.issue-row:is(:focus-visible,:hover){background:#f4f8ff;color:var(--violet);outline-offset:-3px}
+.compact button.issue-row{grid-template-columns:30px minmax(0,1fr) 19% 52px 14px;gap:10px;padding:18px 16px}
+.issue-title{min-width:0;overflow-wrap:anywhere}
+.issue-title strong{font-size:14px;margin-right:8px}
+.issue-title code,.issue-title small,.issue-count small{display:block;font-size:12px;color:var(--dim);margin-top:3px}
+.issue-title code{padding:0;background:none;white-space:normal}
+.issue-count{text-align:right;font-variant-numeric:tabular-nums}
+.issue-count b{font-size:17px}
+.error-mark{display:grid;place-items:center;aspect-ratio:1;border-radius:9px;background:#ffedf0;color:#c02d50}
+.error-mark.client{color:#97451a;background:#fff2dd}
+.issue-row>svg{color:#7282a0;width:15px}
+.mini-bars{grid-template-columns:repeat(10,1fr);height:32px;gap:3px;fill:#346ce9}
+.mini-bars.rose{fill:#ed647b}
+.mini-bars svg{width:100%;height:100%;min-width:0}
+#inspector{inset:0 0 0 auto;width:min(100%,490px);max-width:100vw;max-height:100%;height:100%;border-radius:0;padding:0;margin:0;overscroll-behavior:contain}
+#inspector::backdrop{background:#0b1e3d61}
+#inspector>header{display:flex;align-items:center;justify-content:space-between;position:sticky;top:0;background:#fff;border-bottom:1px solid var(--line);padding:14px 24px;z-index:1}
+#panelClose{font-size:22px;line-height:1;padding:6px 10px}
+.drawer-body{padding:24px;overflow-wrap:anywhere}
+.drawer-body h2{font-size:21px;margin:12px 0 4px}
+.drawer-body h3{margin:24px 0 10px;font-size:15px}
+.drawer-body p,.drawer-body .muted,.monitor-values dt{color:var(--dim);font-size:13px}
+.drawer-body .row,.drawer-body .controls{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px}
+.drawer-body .controls{margin:22px 0;justify-content:flex-start}
+.drawer-body .controls button:first-child{background:var(--violet);color:white}
+.drawer-body .mini-bars{height:78px;margin-bottom:5px}
+.drawer-body .recommend{margin-top:20px;padding:16px;background:#eef5ff;border-radius:10px;border-left:3px solid var(--violet)}
+.drawer-body .recommend p{margin-top:6px;color:#284269}
+.monitor-values{grid-template-columns:1fr 1fr;gap:16px;margin:18px 0;padding:16px 0;border-block:1px solid var(--line)}
+.monitor-values dd{font-weight:650;margin:3px 0 0;font-variant-numeric:tabular-nums}
+.latency-bars>div{grid-template-columns:108px minmax(0,1fr) minmax(44px,auto);gap:10px;font-size:12px;color:var(--dim);height:25px}
+.latency-bars b{text-align:right;color:#193458;font-variant-numeric:tabular-nums}
+.latency-bars progress{display:block;width:100%;border:none;height:9px;accent-color:#346ce9;background:#eef2fa;border-radius:3px;overflow:hidden}
+.latency-bars progress::-webkit-progress-bar{background:#eef2fa}
+.latency-bars progress::-webkit-progress-value{background:#346ce9;border-radius:3px}
+@media(max-width:1080px){
+  .issue-tools{grid-template-columns:1fr 1fr auto auto}
+  .issue-tools input{grid-column:1/-1}
+}
+@media(max-width:760px){
+  button.issue-row{grid-template-columns:26px minmax(0,1fr) 52px 54px;gap:10px;padding:14px}
+  .issue-row>svg,.issue-row .mini-bars{display:none}
+  .compact button.issue-row{grid-template-columns:28px minmax(0,1fr) 50px}
+  .issue-tools{grid-template-columns:minmax(0,1fr) minmax(0,1fr);padding:14px}
+  .issue-tools select{width:100%}
+  .issue-count small{font-size:11px}
+  .drawer-body{padding:18px}
+  .latency-bars>div{grid-template-columns:96px minmax(0,1fr) auto}
+}

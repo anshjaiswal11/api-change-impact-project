@@ -20,6 +20,43 @@ test('the browser only persists view preferences and handles unavailable or corr
 });
 import assert from 'node:assert/strict';
 import {example, sampleNames} from '../impact/console/preview.js';
+import {monitoring, suggestion} from '../impact/console/monitor.js';
+
+test('overview failures and latency buckets reconcile in every sample period',()=>{
+  for(const window of ['1m','5m','15m','1h','24h','7d']){
+    const d=example(window), m=d.service.items[0].observed;
+    assert.equal(d.issues.reduce((n,p)=>n+p.failures,0),m.failed);
+    for(const p of d.issues){
+      assert.equal(p.occurrences.reduce((a,b)=>a+b,0),p.failures);
+      assert.ok(p.consumers_with_later_success>=0);
+    }
+    for(const {observed} of [...d.service.items,...d.endpoint.items]){
+      assert.equal(observed.latency_distribution.reduce((n,b)=>n+b.requests,0),observed.requests);
+    }
+    assert.doesNotMatch(plot(d.timeline,'error_rate'),/NaN|undefined/);
+  }
+});
+
+test('issue and endpoint details escape labels and distinguish missing data from no failures',()=>{
+  const esc=s=>String(s).replaceAll('<','&lt;');
+  const monitor=monitoring({esc,num:String,pct:String,ms:String,time:String,
+    card:(label,body)=>body,action:String,tag:esc,icon:String});
+  const d=example('24h'), p=d.issues[0];
+  p.operation='GET /<route>';
+  p.exception='<error>';
+  p.upstream_failures=[{alias:'<dependency>',requests:1}];
+  const data={items:[p],start:d.timeline[10].start,end:d.as_of};
+  const detail=monitor.issueDetail(data,0,{[p.accounts[0]]:'<account>'},false);
+  assert.doesNotMatch(detail+monitor.issueList(data),/<(route|account|error|dependency)>/);
+  assert.match(detail,/&lt;account>/);
+  assert.match(detail,/Create incident/);
+  assert.match(monitor.resource(d.endpoint.items[0]),/HTTP 503/);
+  assert.match(monitor.queue(null),/could not load/);
+  assert.match(monitor.queue({items:[],requests:0}),/No requests/);
+  assert.match(monitor.queue({items:[],requests:15}),/No failures/);
+  assert.match(suggestion({status_code:429}),/Retry-After/);
+  assert.match(suggestion(p),/upstream/);
+});
 import {flow, grouped, stats, plot} from '../impact/console/visuals.js';
 import {tree} from '../impact/console/reviews.js';
 import {facts,healthBand,nextStep,reportOverview,sampleState} from '../impact/console/insights.js';

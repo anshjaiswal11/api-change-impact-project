@@ -46,6 +46,10 @@ def metrics(samples: list[Sample], start: datetime, end: datetime, minimum: int)
         "start": start, "end": end, "requests": size, "successful": size - len(failures), "failed": len(failures),
         "status_codes": dict(statuses), "timeouts": errors["timeout"], "connection_failures": errors["connection"],
         "application_errors": errors["application"], "errors_4xx": clients, "errors_5xx": servers, **rates,
+        "latency_distribution": [
+            {"upper_ms": high, "requests": bisect_right(latencies, high) - bisect_right(latencies, low)}
+            for low, high in zip((-1, 50, 100, 250, 500, 1000), (50, 100, 250, 500, 1000, 2500))
+        ] + [{"upper_ms": None, "requests": size - bisect_right(latencies, 2500)}],
         "average_ms": fmean(latencies) if size else None, "min_ms": latencies[0] if size else None,
         "max_ms": latencies[-1] if size else None, **distribution,
         "unique_consumers": len({s.consumer for s in samples if s.consumer}),

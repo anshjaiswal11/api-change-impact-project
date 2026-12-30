@@ -54,9 +54,44 @@ def test_failure_cohorts_and_recovery(api):
     assert call(api, "/investigations", limit=1, offset=1)["problems"][0]["failures"] == 1
 
 
+def test_issue_inbox_filters_pagination_and_distribution(api):
+    context = diagnostic(exception="TypeError", fingerprint="f"*64)
+    insert(api, account("linked", "120"))
+    map_consumer(api, "linked", "consumer_a", environment="production")
+    batch = [event(350+i) for i in range(22)] + [
+        event(120, status_code=503, duration_ms=50, diagnostics=context),
+        event(80, status_code=503, duration_ms=51, diagnostics=context),
+        event(60, status_code=401, consumer_id="anonymous_b", duration_ms=2600, path_template="/auth"),
+        event(15, duration_ms=250, diagnostics=diagnostic(200)),
+        event(30, environment="sandbox", status_code=503)]
+    assert send(api, batch).is_success
+    first = call(api, "/issues", token=READER, limit=1)
+    assert first["total"] == 2 and first["next_offset"] == 1
+    issue, = first["items"]
+    assert issue["accounts"] == ["linked"] and issue["absent_from_previous_window"]
+    assert sum(issue["occurrences"]) == 2 and len(issue["occurrences"]) == 10
+    assert issue["upstream_failures"] == [{"alias": "courier", "requests": 2}]
+    assert issue["consumers_with_later_success"] == 1
+    assert call(api, "/issues", limit=1, offset=1)["items"][0]["status_code"] == 401
+    assert call(api, "/issues", category="new", search="typeerror")["total"] == 1
+    assert call(api, "/issues", category="client", search="orders")["total"] == 0
+    assert call(api, "/issues", category="unrecovered")["items"][0]["status_code"] == 401
+    assert call(api, "/issues", sort="last_seen")["items"][0]["status_code"] == 401
+    assert call(api, "/issues", sort="customers")["items"][0]["affected_accounts"] == 1
+    assert call(api, "/issues", category="server")["total"] == 1
+    assert call(api, "/issues", environment="staging")["total"] == 0
+    call(api, "/issues", sort="invalid", code=422)
+    slow = call(api, "/metrics/endpoints", sort="latency", limit=1)
+    assert slow["items"][0]["subject"] == "GET /auth"
+    busiest = call(api, "/metrics/endpoints", sort="requests", limit=1)
+    assert busiest["items"][0]["subject"] == "GET /orders/{id}"
+    dist = call(api, "/dashboard")["service"]["items"][0]["observed"]["latency_distribution"]
+    assert [b["requests"] for b in dist] == [1, 1, 1, 0, 0, 0, 1]
+
+
 def test_contract_discovery_and_isolation(api):
     provision(api, OTHER, "other", OTHER_ADMIN, OTHER_READER)
-    for path in ("/investigations", "/observed-openapi"):
+    for path in ("/investigations", "/observed-openapi", "/issues"):
         call(api, path, token=INGEST, code=401)
         call(api, path, service_id="other", code=404)
     assert call(api, "/investigations")["activation"]["median_seconds_to_success"] is None
