@@ -88,6 +88,9 @@ export function healthBand(pair,{esc,action,icon,windowLabel,windowKey,productio
   const check=score==null?`${state.need?setup+wider:action('Review settings','page','Workspace')}`:
     action(h.status==='degraded'?'Investigate failures':'View endpoints',h.status==='degraded'?'page':'endpoints','Investigate');
   return `<section aria-label="Health summary" class="health-band ${score==null?'pending':h.status==='degraded'?'attention':'ok'}">
+    <svg class="tide" aria-hidden="true" viewBox="0 0 560 120" preserveAspectRatio="none" fill="none" stroke="#c0faff" stroke-opacity=".27">
+      ${Array.from({length:22},(_,i)=>`<path d="M0 ${44+i*5} C120 ${215-i*6} 224 ${-70+i*6} 350 ${53+i*2} S515 ${120-i*8} 570 ${50-i*5}"/>`).join('')}
+    </svg>
     <div class="gauge"><svg viewBox="0 0 82 82" aria-hidden="true"><circle cx="41" cy="41" r="36"/><circle cx="41" cy="41" r="36" pathLength="100" stroke-dasharray="${pct} 100"/></svg>
     <strong>${score??o.requests.toLocaleString()}</strong><small>${score==null?'of '+goal:'of 100'}</small></div>
     <div class="signal"><small>${score==null?'Request coverage':'Health score'} · ${esc(windowLabel)}</small>

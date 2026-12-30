@@ -113,7 +113,7 @@ def test_console_assets_and_timeline(api):
     assert app.headers["content-security-policy"] == index.headers["content-security-policy"]
     for asset in ("ferry1600.webp", "ferry780.webp", "mark.svg", "dm.woff2", "news.woff2"):
         assert api.get("/console/" + asset).status_code == 200
-    for asset in ("app.js", "style.css", "sandbox.js", "visuals.js", "preview.js",
+    for asset in ("app.js", "style.css", "foundation.css", "sandbox.js", "visuals.js", "preview.js",
                   "reviews.js", "insights.js", "landing.js", "landing.css", "session.js", "monitor.js"):
         page = api.get("/console/" + asset)
         assert page.status_code == 200

@@ -73,13 +73,16 @@ export function plot(data,key){
   const offset=160*(1-peak/top);
   const label=i=>new Date(data[i].start).toLocaleString([],new Date(data.at(-1).end)-new Date(data[0].start)>172800000?
     {month:'short',day:'numeric'}:{hour:'2-digit',minute:'2-digit',hour12:false,...(new Date(data[1].start)-new Date(data[0].start)<60000?{second:'2-digit'}:{})});
-  return `<svg class="graph" viewBox="0 0 620 208" role="img" aria-label="Previous and current monitoring windows">
+  // Reserve enough space for the widest tick, including longer latency values.
+  const ticks=[0,1,2,3,4].map(i=>format(top*(4-i)/4));
+  const left=Math.max(...ticks.map(t=>t.length))*16+16;
+  return `<svg class="graph" viewBox="0 0 ${left+536} 232" role="img" aria-label="Previous and current monitoring windows">
   <defs><linearGradient id="wash" x2="0" y2="1"><stop stop-color="#356eff" stop-opacity=".22"/><stop offset="1" stop-color="#356eff" stop-opacity=".01"/></linearGradient></defs>
-  <g transform="translate(55,14)">
-  ${[0,1,2,3,4].map(i=>`<path d="M0 ${i*40}h530" stroke="#e6eaf2" stroke-dasharray="4 4"/><text x="-9" y="${i*40+4}" text-anchor="end">${format(top*(4-i)/4)}</text>`).join('')}
+  <g transform="translate(${left},24)">
+  ${[0,1,2,3,4].map(i=>`<path d="M0 ${i*40}h530" stroke="#e6eaf2" stroke-dasharray="4 4"/><text x="-9" y="${i*40+4}" text-anchor="end">${ticks[i]}</text>`).join('')}
   <g transform="translate(0,${offset})">${paths.map(([d,a])=>`<path d="${a}" fill="url(#wash)"/><path d="${d}" fill="none" stroke="#3267f7" stroke-width="2.6"/>`).join('')}</g>
   <path d="M265 0V160" stroke="#9baacd" stroke-dasharray="4 4"/>
-  ${[0,4,8,12,16,19].map(i=>`<text x="${i*530/19}" y="184" text-anchor="middle">${label(i)}</text>`).join('')}
+  ${[0,4,8,12,16,19].map(i=>`<text class="${[4,12,16].includes(i)?'minor-tick':'major-tick'}" x="${i*530/19}" y="194" text-anchor="${i===0?'start':i===19?'end':'middle'}">${label(i)}</text>`).join('')}
   ${coords.map((p,i)=>p?`<g class="datum"><circle cx="${p[0]}" cy="${offset+p[1]}" r="${!coords[i-1]||!coords[i+1]?3:2}" fill="#3267f7"/><rect x="${p[0]-13}" width="26" height="160" fill="transparent"><title>${label(i)} · ${format(values[i])} · ${data[i].requests} requests</title></rect></g>`:'').join('')}</g></svg>
   <div class="legend">Previous period &nbsp; / &nbsp; Selected period</div>`;
 }

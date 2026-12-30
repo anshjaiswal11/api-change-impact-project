@@ -1,0 +1,57 @@
+/* Shared layout rhythm. Half steps are reserved for small controls and labels. */
+@font-face{
+  font-family:"DM Sans";
+  src:url(dm.woff2) format("woff2");
+  font-weight:100 1000;
+  font-display:swap;
+}
+:root{
+  --unit:8px;
+  --half:calc(.5 * var(--unit));
+  --s2:calc(2 * var(--unit));
+  --s3:calc(3 * var(--unit));
+  --s4:calc(4 * var(--unit));
+  --s5:calc(5 * var(--unit));
+  --s6:calc(6 * var(--unit));
+  --s8:calc(8 * var(--unit));
+  --caption:.75rem;
+  --label:.875rem;
+  --body:1rem;
+  --subtitle:1.125rem;
+  --lead:1.25rem;
+  --heading:1.5rem;
+  --title:2rem;
+  --display:clamp(2.5rem,4vw,4rem);
+  --hero:clamp(3.5rem,5.6vw,5rem);
+  --ink:#0d2141;
+  --secondary:#435774;
+  --accent:#164edc;
+  --edge:#ffffffde;
+  --hairline:rgba(60,93,150,.14);
+  --glass:linear-gradient(125deg,#ffffffef,#ffffffad);
+  --surface:rgba(255,255,255,.88);
+  --elevation:inset 0 1px 0 #ffffffdb,0 0 0 1px #294e900e,0 2px 5px #19345c06,0 12px 32px -16px #19386226;
+  --float:inset 0 1px 0 white,0 0 0 1px #294e9012,0 12px 24px -12px #152f5a26,0 32px 64px -24px #14397640;
+  --action:linear-gradient(175deg,#306fff,#154be2);
+  --action-shadow:inset 0 1px 0 #ffffff52,0 2px 4px #0f3fb229,0 8px 20px -6px #164ce861;
+  --ambient:radial-gradient(ellipse 55% 550px at 90% 5%,#a3e9ff80,transparent 87%),
+            radial-gradient(ellipse 55% 620px at 18% 0%,#b2c7ff8f,transparent 90%),
+            radial-gradient(ellipse 62% 500px at 65% 95%,#cfcbff63,transparent 92%);
+}
+body{font-family:"DM Sans",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+:where(a,button,input,summary,select,textarea):focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+@supports (backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px)){
+  :where(.glass,.top,.stat,dialog,.hero-sample,.report,.band){
+    -webkit-backdrop-filter:blur(20px) saturate(135%);
+    backdrop-filter:blur(20px) saturate(135%);
+  }
+}
+@media(prefers-reduced-transparency:reduce){
+  :root{--glass:white;--surface:white;--ambient:none}
+  *{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+  body :is(header.glass,.top,.hero-sample,.band,dialog[open]){background:white!important}
+}
+@media(forced-colors:active){
+  :is(.card,.stat,.health-band,.hero-sample,.report,.choices article,dialog){border:1px solid CanvasText}
+  button[aria-current=page]{outline:2px solid Highlight}
+}
