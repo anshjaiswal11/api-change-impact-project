@@ -87,6 +87,8 @@ test('empty production shows setup and a wider window without offering synthetic
   const options={esc,action:label=>label,windowLabel:'Last day',windowKey:'24h',production:true,demo:true};
   const html=healthBand(health(0),options);
   assert.match(html,/Set up collector/);
+  assert.doesNotMatch(healthBand(health(1),options),/Set up collector/);
+  assert.match(healthBand(health(1),options),/View endpoints/);
   assert.match(html,/Try 7 days/);
   assert.doesNotMatch(html,/Run traffic test|insufficient.data|NaN|Infinity/i);
   assert.doesNotMatch(healthBand(health(5),{...options,windowKey:'7d'}),/Try 7 days|Try 24 hours/);

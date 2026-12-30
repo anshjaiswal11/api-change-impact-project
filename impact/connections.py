@@ -1,5 +1,6 @@
 """Live contract import and saved console connections. Manual GitHub tokens stay in the tab."""
 from contextlib import closing
+from datetime import datetime, timedelta, timezone
 from http.client import HTTPException as ProtocolError, HTTPSConnection
 from ipaddress import ip_address
 import json
@@ -14,7 +15,7 @@ from pydantic import Field, field_validator
 
 from .business_store import BusinessConflict, BusinessNotFound, BusinessStore
 from .contract_diff import InvalidSpec, _serialize_spec
-from .models import OpaqueId, StrictModel
+from .models import OpaqueId, StrictModel, utc_timestamp
 
 
 MAX_BYTES = 1_000_000
@@ -124,6 +125,28 @@ def add_connections(router: APIRouter, store: BusinessStore, admin) -> None:
         with store.evidence._connection() as conn:
             workspace(conn, tenant_id)
         return fetch_contract(data)
+
+    @routes.get("/status")
+    def status(tenant_id: OpaqueId) -> dict[str, bool]:
+        """Check setup without calculating a dashboard or returning customer data."""
+        now = datetime.now(timezone.utc)
+        start, end = utc_timestamp(now - timedelta(days=1)), utc_timestamp(now)
+        with store.evidence._connection() as conn:
+            service = workspace(conn, tenant_id)
+            runtime = store._execute(conn, """SELECT 1 FROM runtime_events
+                WHERE service_id = ? AND environment = 'production'
+                AND observed_at >= ? AND observed_at <= ? LIMIT 1""", (service, start, end)).fetchone()
+            if runtime:
+                return {"traffic": True}
+            # A dependency confirmation alone cannot verify an installed collector.
+            _, cutoff = store.evidence._evidence_state(conn, service)
+            kind = "e.event_json::json ->> 'kind'" if store.evidence.database_url else "json_extract(e.event_json, '$.kind')"
+            interaction = store._execute(conn, f"""SELECT 1 FROM evidence_context c
+                JOIN evidence e ON c.service_id = e.service_id AND c.event_id = e.event_id
+                WHERE c.service_id = ? AND c.environment = 'production'
+                AND c.observed_at >= ? AND c.observed_at <= ? AND {kind} = 'interaction_seen' LIMIT 1""",
+                (service, max(start, cutoff or ""), end)).fetchone()
+            return {"traffic": bool(interaction)}
 
     @routes.get("")
     def read(tenant_id: OpaqueId) -> Connection | None:

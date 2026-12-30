@@ -7,8 +7,8 @@ export function watchSession(reset){
   window.addEventListener('pageshow',event=>{if(event.persisted)location.reload();});
 }
 
-export function rememberView(page,period,environment){
-  try{localStorage.setItem(viewKey,JSON.stringify({page,period,environment}));}
+export function rememberView(page,period,environment,waiting=false){
+  try{localStorage.setItem(viewKey,JSON.stringify({page,period,environment,...(waiting?{waiting:true}:{})}));}
   catch{/* Browsers can disable storage. Authentication still works. */}
 }
 

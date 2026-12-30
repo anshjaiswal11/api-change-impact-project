@@ -78,3 +78,33 @@ test('publishing checks head, repository and open state before writing',async t=
   await assert.rejects(api.publish(sha,'stale'));
   assert.deepEqual(comments,['preview']);
 });
+
+test('GitHub completion waits for a saved connection and leaves reruns on Integrations',async t=>{
+  const {connector}=await import('../impact/console/connect.js');
+  const {configure}=await import('../impact/console/sandbox.js');
+  configure({workspace:'test',tenant_id:'trial_'+'1'.repeat(32),service_id:'svc_'+'2'.repeat(32),demo:false});
+  const form={selectedRepo:'org/api',appSpec:'openapi.json',appPull:'42',appUrl:''};
+  globalThis.document={getElementById:key=>({value:form[key],checked:false})};
+  globalThis.window={scrollTo(){}};
+  t.after(()=>{delete globalThis.document;delete globalThis.window;});
+  const actions=[];
+  let fail=true;
+  const live=connector({
+    call:async path=>{
+      if(path.endsWith('/github'))return {enabled:true,config:{repository:'org/api'}};
+      assert.ok(path.endsWith('/github/connect'));
+      if(fail)throw new Error('connection failed');
+      return {connection:{repository:'org/api'},report:{report_id:'first'}};
+    },
+    completed:(repo,automatic)=>actions.push([repo,automatic]),
+    load:()=>actions.push('refresh'),notify:()=>{}
+  });
+  await assert.rejects(live.command('enable'),/connection failed/);
+  assert.deepEqual(actions,[]);
+  fail=false;
+  await live.command('enable');
+  assert.deepEqual(actions,[['org/api',true]]);
+  await live.githubStatus();
+  await live.command('again');
+  assert.deepEqual(actions,[['org/api',true],'refresh']);
+});

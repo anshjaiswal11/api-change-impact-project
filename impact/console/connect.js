@@ -94,7 +94,7 @@ app.router.route_class = collector.route_class()
 # For request-scoped hosts, also schedule background.add_task(collector.flush)`;
 }
 
-export function connector({call,esc,action,tag,card,heading,results,notify,load,table}) {
+export function connector({call,esc,action,tag,card,heading,results,notify,load,table,completed}) {
   let saved,report,token='',routes=[],file,editing=false,posted,business;
   const preview=(r,test=false)=>summary(r,test,business?.technical_report.report_id===r.report_id?business.report_id:null);
   const appPath=()=>tenant+'/github';
@@ -174,11 +174,12 @@ export function connector({call,esc,action,tag,card,heading,results,notify,load,
     };
     setTimeout(poll,2000);
   }
-  async function enable(data){
+  async function enable(data,rerun=false){
     const result=await call(appPath()+'/connect','admin',data);
     saved=result.connection;
     report=result.report;
     routes=[]; token=''; file=null; posted=null; manual=editing=false;
+    if(!rerun)return completed(saved.repository,true);
     await load();
     notify('Report saved. GitHub will update comments on new and updated PRs.');
     window.scrollTo(0,0);
@@ -249,7 +250,7 @@ export function connector({call,esc,action,tag,card,heading,results,notify,load,
     const status=counts?tag(counts.interactions?count(counts.interactions,'interaction')+' · 14 days':'Waiting for collector',counts.interactions?'green':'amber'):tag('Coverage unavailable','amber');
     return card('Connect live traffic',`<div class="pad stack connect">
       <div class="row"><p>${counts?.interactions?'Observed '+count(counts.observed_consumers,'consumer')+' across this service. Rerun to include new evidence.':'A contract comparison alone cannot show who received a field. Install the collector and call an authenticated route.'}</p>
-      ${action('Check traffic','live:check')}</div>
+      </div>
       <details id="install"><summary>Set up FastAPI or Express</summary>
       <div class="stack"><div><a href="/console/collectors.zip" download>1. Download the collector kit ↓</a>
       <p>Unzip in your API project. Set <code>API_IMPACT_INGEST_TOKEN</code> in the server’s secret manager. Keep it out of Git.</p>
@@ -260,7 +261,7 @@ export function connector({call,esc,action,tag,card,heading,results,notify,load,
       <label>Approved response field (optional JSON pointer)<input id="pointer" placeholder="/delivery/estimated_date" maxlength="512"></label>
       <p>Adapt the example to your existing app and authentication. Use a stable opaque account identifier from trusted server state. Only approve non-sensitive paths. The collector sends metadata and field presence.</p>
       <pre id="snippet"></pre>${action('Copy example','live:snippet')}
-      <p>3. Deploy your API, make an authenticated request and check traffic above. This pilot accepts up to 2,400 ingestion batches per day and 120 per minute per workspace.</p></div></details>
+      <p>3. Deploy your API, make an authenticated request and check traffic at the top of this page. This pilot accepts up to 2,400 ingestion batches per day and 120 per minute per workspace.</p></div></details>
     </div>`,status);
   }
   function chooseRoute() {
@@ -313,7 +314,7 @@ export function connector({call,esc,action,tag,card,heading,results,notify,load,
         <div id="publish">${posted?`<a target="_blank" rel="noreferrer" href="${esc(link)}#issuecomment-${esc(posted)}">View comment ↗</a>`:primary('publish','Post comment to PR #'+saved.pull)}</div></details></div>`):'')+
       `<div class="row connect"><p>Disconnect removes these settings and disables automatic comments. Saved reports and ingestion keys remain active.</p>${action('Disconnect','live:remove')}${token?action('Forget token','live:forget'):''}</div>`;
   }
-  async function analyze(config,upload,access) {
+  async function analyze(config,upload,access,rerun=false) {
     $('busy').textContent='Reading deployed contract…';
     try {
       let baseline;
@@ -339,6 +340,7 @@ export function connector({call,esc,action,tag,card,heading,results,notify,load,
       report=result;
       editing=manual=false;
       posted=null;
+      if(!rerun)return await completed(saved.repository,false);
       await load();
       notify('Report saved in History. Rerun whenever your code or traffic changes.');
       window.scrollTo(0,0);
@@ -360,12 +362,11 @@ export function connector({call,esc,action,tag,card,heading,results,notify,load,
       return analyze({...cfg,api:upload||!url?null:{url}},upload,access);
     }
     if(cmd==='again'){
-      if(app.config)return enable(app.config);
+      if(app.config)return enable(app.config,true);
       if(!saved.api && !file){editing=true;await load();return notify('Select the deployed JSON file again.');}
-      try {return await analyze(saved,file,token);}
+      try {return await analyze(saved,file,token,true);}
       catch(e){editing=true;await load();throw e;}
     }
-    if(cmd==='check'){await load();$('install').scrollIntoView({block:'center'});return;}
     if(cmd==='snippet'){updateCode();await navigator.clipboard.writeText($('snippet').textContent);notify('Example copied.');return;}
     if(cmd==='consumers'){
       const finding=report.findings[Number($('finding').value)];
@@ -402,5 +403,6 @@ export function connector({call,esc,action,tag,card,heading,results,notify,load,
     if(target.id==='apiFile' && target.files.length) $('apiUrl').value='';
     if(target.id==='apiUrl' && target.value) $('apiFile').value='';
   }
-  return {render,restore,command,change,chooseRoute,updateCode,githubStatus};
+  const traffic=async()=> (await call(configPath()+'/status')).traffic;
+  return {render,restore,command,change,chooseRoute,updateCode,githubStatus,traffic,connection:()=>saved};
 }

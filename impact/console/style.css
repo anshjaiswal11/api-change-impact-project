@@ -382,6 +382,14 @@ footer a{border-color:#ffffff26}
 .health-actions button:first-child{background:#fff;color:#1748af}
 .health-actions button:first-child:hover{background:#e3efff}
 .repo-guide{padding:20px 22px;background:#eef4ff;border:1px solid #d2dffa}
+.integration-done,.collector-check{display:flex;align-items:center;gap:14px;flex-wrap:wrap;border:1px solid #ace3ce;background:#edfcf5;color:#0a5843;padding:16px 20px;border-radius:15px;margin-bottom:18px}
+.integration-done>svg{width:28px;height:28px;flex:none;color:#008861}
+.integration-done>div,.collector-check span{flex:1 1 200px;min-width:0;overflow-wrap:anywhere}
+.integration-done strong{font-size:17px;letter-spacing:-.35px}
+.integration-done p{color:#236049;font-size:14px;margin:3px 0 0}
+.integration-done button{color:#085640;border-color:#ace3ce}
+.collector-check{background:#f2f6ff;color:#254477;border-color:#d4e0f9;font-size:14px}
+@media(max-width:540px){.integration-done,.collector-check{padding:15px;gap:10px}.integration-done button,.collector-check button{width:100%}}
 .repo-guide>svg{height:26px;width:26px;color:#204bc1}
 .repo-guide>div{flex:1 1 240px}
 .repo-guide strong,.spec-input b{font-size:16px;letter-spacing:-.3px}

@@ -34,6 +34,12 @@ Sign-out removes the browser cookie and tells other open tabs on the same origin
 
 The browser checks the configured origin against the current site, then authenticates through the existing endpoints. The JSON file stays on your device. Its three tokens are sent as scoped bearer headers for the appropriate operations. No account keys are embedded in the hosted JavaScript. If a file is exposed, have the operator revoke the affected credentials. Revocation or rotation outside the console can also disable password sign-in for that workspace.
 
+## After connecting a project
+
+When SpecFerry saves a GitHub App or manual repository connection and the first impact report, it opens **Overview** and shows **Integration complete**. Use **View integration** to return to the report. Reruns stay on the current page. Repository authorization alone does not finish setup.
+
+For a collector, keep **Integrations** or **Investigate** open during installation and call a monitored production endpoint. The dashboard checks for new production telemetry or field observations every eight seconds for up to ten minutes while visible. Sandbox data and dependency confirmations do not count. Editing a setup form pauses automatic navigation to protect your work. Use **Check traffic** to verify manually. The check covers the last 24 hours and requires only one observation. The health score has its own sample threshold.
+
 ## Connect GitHub once
 
 1. In **Integrations**, select **Connect GitHub**. Install the app on selected repositories, then authorize your GitHub identity. Return to the original dashboard tab. If it was already installed, select **Use existing installation**. Pop-ups must be allowed. Organization approval may be needed.

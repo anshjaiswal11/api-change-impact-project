@@ -73,8 +73,87 @@ const table = (columns,rows,empty='No records yet.') => rows.length ?
   `<div class="empty">${empty}</div>`;
 let keys, dashboard, current='Overview', loading=false, graph='requests', report, draft, submit, names={};
 const view=$('view');
-const live=connector({call,esc,action,tag,card,heading,results,notify,load,table});
+const live=connector({call,esc,action,tag,card,heading,results,notify,load,table,completed});
+let trafficKnown, timer, receipt;
+function integrationNotice(){
+  if(!receipt||preview||environment!=='production')return '';
+  return `<section class="integration-done" role="status">${icon('Rate')}<div>
+    <strong>Integration complete</strong><p>${esc(receipt)}</p></div>
+    ${live.connection()?action('View integration','page','Connect'):action('Review contracts','page','Contracts')}</section>`;
+}
+async function completed(repository,automatic){
+  // A saved contract does not mean a collector has sent traffic.
+  if(repository){
+    receipt=repository+' is connected. '+(automatic?'Automatic pull request reviews are enabled.':'Your impact report is saved in Release reviews.');
+  }else{
+    trafficKnown=true;
+    receipt='SpecFerry received production data from your API.';
+    $('window').value='24h';
+  }
+  setup=undefined;
+  await load('Overview');
+  window.scrollTo(0,0);
+}
+
+function watchCollector(){
+  clearTimeout(timer);
+  if(preview||!keys?.tenant_id||environment!=='production'||!['Connect','Investigate'].includes(current))return;
+  const panel=document.createElement('div');
+  panel.className='collector-check';
+  panel.innerHTML='<span role="status"></span>'+action('Check traffic','check-traffic');
+  view.prepend(panel);
+  const label=panel.firstElementChild;
+  const started=Date.now();
+  let pending=false;
+  const check=async(manual=false)=>{
+    if(pending||!panel.isConnected)return;
+    clearTimeout(timer);
+    if(!manual&&Date.now()-started>600000){
+      label.textContent='Automatic checks paused. Call a monitored route and select Check traffic.';
+      return;
+    }
+    if(!manual&&(document.hidden||loading)){
+      timer=setTimeout(check,6000);
+      return;
+    }
+    pending=true;
+    try{
+      const received=await live.traffic();
+      if(!panel.isConnected)return;
+      if(received){
+        const first=trafficKnown===false;
+        if(manual||(first&&!panel.dataset.editing&&!loading&&!document.hidden)){
+          if(manual)return await completed();
+          return await work(()=>completed());
+        }
+        label.textContent='Production data received in the last 24 hours.';
+        panel.lastElementChild.textContent='Open overview';
+        if(first&&!panel.dataset.editing)timer=setTimeout(check,6000);
+        else trafficKnown=true;
+        return;
+      }
+      if(panel.dataset.editing&&!manual)return;
+      if(trafficKnown!==false||manual)rememberView(current,$('window').value,environment,true);
+      trafficKnown=false;
+      delete panel.dataset.editing;
+      label.textContent='Waiting for your first production request. Call a monitored route to open Overview automatically.';
+    }catch(error){
+      if(!panel.isConnected)return;
+      label.textContent='Could not verify traffic. Check your connection and retry.';
+      if(manual)throw error;
+    }finally{pending=false;}
+    timer=setTimeout(check,8000);
+  };
+  // Do not interrupt repository authorization or discard an unfinished setup form.
+  panel.lastElementChild.onclick=event=>{
+    event.stopPropagation();
+    work(()=>check(true));
+  };
+  label.textContent='Checking for production traffic…';
+  timer=setTimeout(check,300);
+}
 function mode(value) {
+  receipt=null;
   selectEnvironment(value);
   $('window').value=value==='production'||keys.demo===false?'24h':'5m';
   report=draft=dashboard=focus=null;
@@ -149,7 +228,11 @@ async function connect(data,creating=false,restoring=false) {
     preview=false;
     githubState=null;
     const saved=!legacy && await live.restore();
-    mode(saved || keys.demo===false || (setup&&!legacy)?'production':'sandbox');
+    trafficKnown=creating||viewState.waiting===true?false:undefined;
+    if(!legacy&&!creating&&!setup&&!pending&&!viewState.page&&!saved&&!location.hash.startsWith('#review=')){
+      try{trafficKnown=await live.traffic();}catch{ /* The setup panel retries the status check. */ }
+    }
+    mode(saved || trafficKnown || keys.demo===false || (setup&&!legacy)?'production':'sandbox');
     $('logout').innerHTML=icon('Exit')+(legacy?'Disconnect':'Sign out');
     if(pages.includes(viewState.page)){
       if(['production','sandbox'].includes(viewState.environment))mode(viewState.environment);
@@ -162,7 +245,8 @@ async function connect(data,creating=false,restoring=false) {
       message='Review your drafts and select Analyze impact to save your report.';
     }else if(setup&&!legacy&&environment==='production'){
       await load(setupOptions[setup][0]);
-    }else await load(environment==='production'?'Connect':'Overview');
+    }else if(environment==='production'&&trafficKnown)await completed();
+    else await load(environment==='production'&&!saved?'Connect':'Overview');
   } catch(e) {keys=null; await startPreview(); auth(signingIn); throw e;}
   document.body.classList.remove('preview');
   $('auth').reset();
@@ -381,6 +465,10 @@ function healthLabel(observed,health){
 function githubGuide(){
   if(!preview&&!keys.tenant_id)return '';
   const linked=githubState==='linked', manual=githubState==='manual', unknown=githubState==='unavailable';
+  const saved=!preview&&live.connection()?.repository;
+  if(saved&&!linked&&!unknown)return `<section class="repo-guide">${icon('Pull')}<div><strong>Repository connected</strong>
+    <p>${esc(saved)} · Manual reviews. ${manual?'Open Integrations to rerun your report.':'Enable the GitHub App for automatic PR comments.'}</p></div>
+    ${action('View integration','page','Connect')}</section>`;
   const label=linked?'GitHub connected':manual?'Review a pull request':unknown?'Check GitHub status':'Connect GitHub';
   const text=linked?'Your repository is ready for PR reviews. Check the latest comments and rerun after new evidence arrives.':
     manual?'Compare a pull request manually with a deployed contract. Automatic comments require the GitHub App.':
@@ -412,7 +500,7 @@ function monitorGuide(){
 function overview(){
   const pair=dashboard.service.items[0], empty=!pair.observed.requests;
   const charts=empty?'':'<div class="charts">'+trend()+changeList()+'</div>';
-  return monitorGuide()+(empty?githubGuide():'')+
+  return integrationNotice()+monitorGuide()+(empty?githubGuide():'')+
     (empty?changeList():stats(dashboard,icon)+renderFlow(false)+charts)+
     '<div id="detail"></div>'+(empty?'':endpoints())+coveragePanel(pair)+(empty?'':githubGuide());
 }
@@ -445,7 +533,7 @@ API_IMPACT_INGEST_TOKEN=<paste ingestion key in your server secrets>`;
     <p>Initialize immediately after creating your app, before registering routes or plugins.</p>
     <pre>const { monitor } = require('@specferry/node');
 const sf = monitor(app);</pre>
-    <p>Restart and call an endpoint, then refresh this page. Add <code>app.use(sf.errors)</code> after Express routes and before your error handler for grouped exceptions. Fastify captures them automatically.</p>
+    <p>Restart your server and call an endpoint. Production setup opens Overview when traffic arrives. Add <code>app.use(sf.errors)</code> after Express routes and before your error handler for grouped exceptions. Fastify captures them automatically.</p>
     <details><summary>Identify customers and upstream APIs</summary>
     <p>Replace the monitor call above. Choose an authenticated opaque ID, then link it in Customers. Only approved destination aliases leave your server.</p>
     <pre>const sf = monitor(app, {
@@ -691,6 +779,7 @@ async function load(page=current) {
       const [metrics,history]=await Promise.all([rt('/dashboard',undefined,undefined,'&window='+$('window').value),
         page==='Overview'?call(service+'/impact-reports','report'):null]);
       dashboard=metrics;
+      if(environment==='production'&&dashboard.service.items[0].observed.requests)trafficKnown=true;
       if(history)recent=history.reports.filter(r=>r.environment===environment);
     }
   }
@@ -730,11 +819,14 @@ async function load(page=current) {
   $('stamp').title=preview?'Illustrative data only':'Updated '+new Date().toLocaleTimeString();
   $('parent').textContent=groups[pages.slice(0,pages.indexOf(page)+1).reverse().find(p=>groups[p])];
   nav.querySelectorAll('button').forEach(b=>{b.classList.toggle('on',b.dataset.page===current);b.setAttribute('aria-current',b.dataset.page===current?'page':'false');});
-  if(!preview&&keys?.tenant_id)rememberView(page,$('window').value,environment);
+  if(page!=='Overview')receipt=null;
+  if(!preview&&keys?.tenant_id)rememberView(page,$('window').value,environment,
+    environment==='production'&&trafficKnown===false&&['Connect','Investigate'].includes(page));
   if(!['Overview','Traffic'].includes(page)){
     const head=view.querySelector('h1')?.parentElement;
     if(head){head.parentElement.insertBefore($('toolbar'),head);$('toolbar').prepend(head);$('toolbar').hidden=false;$('pageTitle').hidden=true;$('analyze').hidden=true;}
   }
+  watchCollector();
 }
 function promptForm(title,fields,label,handler,preserve=false){
   keepDetail=preserve;
@@ -821,6 +913,7 @@ async function command(cmd,id){
     mode(environment==='production'?'sandbox':'production');
     return load(environment==='production'?'Connect':'Overview');
   }
+  if(['live:install','live:existing','live:repos'].includes(cmd))pauseRedirect();
   if(cmd.startsWith('live:') && keys.tenant_id) return live.command(cmd.slice(5),id,()=>mode('production'));
   if(cmd==='ping' && environment!=='sandbox') return;
   if(cmd==='backup') return downloadWorkspace();
@@ -929,6 +1022,7 @@ view.onclick=e=>{
   if(button) work(()=>command(button.dataset.cmd,button.dataset.id));
 };
 view.onchange=e=>{
+  pauseRedirect();
   const input=e.target;
   if(current==='Connect')live.change(input);
   if(input.id==='metric'){graph=input.value;$('plot').innerHTML=chart();}
@@ -945,7 +1039,18 @@ view.onchange=e=>{
     notify('Specification loaded. Explore its schema or analyze the change.');
   });
 };
+function pauseRedirect(){
+  const panel=view.querySelector('.collector-check');
+  if(panel){
+    if(panel.dataset.editing)return;
+    panel.dataset.editing='true';
+    rememberView(current,$('window').value,environment);
+    panel.firstElementChild.textContent='Finish setup or check traffic when you’re ready to leave this page.';
+    clearTimeout(timer);
+  }
+}
 view.oninput=e=>{
+  pauseRedirect();
   const input=e.target;
   if(['pointer','requestPointer'].includes(input.id))live.updateCode();
   if(['baseline','candidate'].includes(input.id)){

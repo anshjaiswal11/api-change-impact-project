@@ -83,7 +83,8 @@ export function healthBand(pair,{esc,action,icon,windowLabel,windowKey,productio
   const score=h.score==null?null:Math.round(h.score);
   const pct=score??Math.min(100,100*o.requests/goal);
   const wider=windowKey==='7d'?'':action(windowKey==='24h'?'Try 7 days':'Try 24 hours','widen',windowKey==='24h'?'7d':'24h');
-  const setup=production?action('Set up collector','page','Connect'):demo?action('Run traffic test','test'):action('Check test API','page','Workspace');
+  const setup=production?(o.requests?action('View endpoints','endpoints'):action('Set up collector','page','Connect')):
+    demo?action('Run traffic test','test'):action('Check test API','page','Workspace');
   const check=score==null?`${state.need?setup+wider:action('Review settings','page','Workspace')}`:
     action(h.status==='degraded'?'Investigate failures':'View endpoints',h.status==='degraded'?'page':'endpoints','Investigate');
   return `<section aria-label="Health summary" class="health-band ${score==null?'pending':h.status==='degraded'?'attention':'ok'}">
