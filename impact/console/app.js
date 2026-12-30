@@ -1,3 +1,4 @@
+import {authenticate,restoreBackup,resume,logout,watchSession,rememberView,previousView} from './session.js';
 import {facts,readable,healthBand,sampleState,reportOverview,nextStep} from './insights.js';
 import {parseContract} from './github.js';
 import {grouped,stats,flow,plot} from './visuals.js';
@@ -122,13 +123,14 @@ async function work(fn) {
     document.querySelectorAll('button,select').forEach(b=>b.disabled=false);
   }
 }
-async function connect(data,creating=false) {
+async function connect(data,creating=false,restoring=false) {
   if (!data || data.origin!==location.origin || typeof data.workspace!=='string' ||
       typeof data.admin!=='string' || !/^biz_[A-Za-z0-9_-]{43}$/.test(data.admin) ||
       ![data.ingest,data.report].every(k=>typeof k==='string' && /^[A-Za-z0-9_-]{43}$/.test(k))) {
     throw new Error('Choose a private workspace file created on this site.');
   }
   const legacy=configure(data);
+  const viewState=restoring&&!setup&&!location.hash?previousView():{};
   keys={origin:location.origin,workspace:data.workspace,admin:data.admin,report:data.report,ingest:data.ingest,
     ...(!legacy?{tenant_id:data.tenant_id,service_id:data.service_id,demo:data.demo}:{})};
   let message='';
@@ -149,7 +151,11 @@ async function connect(data,creating=false) {
     const saved=!legacy && await live.restore();
     mode(saved || keys.demo===false || (setup&&!legacy)?'production':'sandbox');
     $('logout').innerHTML=icon('Exit')+(legacy?'Disconnect':'Sign out');
-    if(pending){
+    if(pages.includes(viewState.page)){
+      if(['production','sandbox'].includes(viewState.environment))mode(viewState.environment);
+      if([...$('window').options].some(o=>o.value===viewState.period))$('window').value=viewState.period;
+      await load(viewState.page);
+    }else if(pending){
       draft=pending;
       pending=null;
       await load('Contracts');
@@ -163,6 +169,7 @@ async function connect(data,creating=false) {
   $('shell').hidden=false;
   $('welcome').hidden=true;
   notify(message);
+  if(!location.hash.startsWith('#review='))history.replaceState(null,'','/app');
   const match=location.hash.match(/^#review=([a-f0-9-]{36})$/);
   if(match) {
     try {
@@ -178,6 +185,10 @@ const openFile=file=>work(async()=>{
   if (!file || file.size>4096) throw new Error('Select your private .impact.json file.');
   let data;
   try { data=JSON.parse(await file.text()); } catch {throw new Error('Invalid workspace file.');}
+  if(data?.origin===location.origin&&data.tenant_id&&await access){
+    configure(data);
+    data=await restoreBackup(data,$('remember').checked);
+  }
   await connect(data);
 });
 let signingIn=false;
@@ -209,16 +220,9 @@ $('auth').onsubmit=e=>{
   work(async()=>{
     const handle=$('handle').value.trim().toLowerCase();
     const password=$('password').value;
-    if (!password.trim()) throw new Error('Choose a password with at least 12 characters.');
     const creating=!signingIn;
     $('progress').textContent=creating?'Creating your private workspace…':'Signing in…';
-    const res=await fetch('/v3/console/'+(creating?'workspaces':'login'),{
-      method:'POST',headers:{'Content-Type':'application/json','X-Impact-Console':'1'},
-      redirect:'error',cache:'no-store',signal:AbortSignal.timeout(50000),
-      body:JSON.stringify({handle,password,...(creating?{demo:!setup&&$('demo').checked}:{})})
-    });
-    const data=await res.json().catch(()=>({}));
-    if (!res.ok) throw new Error(typeof data.detail==='string'?data.detail:'Check your workspace name and password, then retry.');
+    const data=await authenticate(handle,password,creating,!setup&&$('demo').checked,$('remember').checked);
     $('password').value='';
     if (creating) toggleLogin(true);
     $('progress').textContent=creating?'Preparing your dashboard…':'Opening workspace…';
@@ -240,9 +244,10 @@ async function initAccess(){
   try {
     const response=await fetch('/v3/console/config',{cache:'no-store'});
     if(!response.ok) throw new Error();
-    if((await response.json()).self_service){
+    const config=await response.json();
+    if(config.self_service){
       $('auth').hidden=false;
-      return;
+      return config;
     }
   } catch {
     $('loginError').textContent='Could not check sign-up availability. Refresh to try again.';
@@ -260,7 +265,12 @@ $('credentials').onchange=e=>{openFile(e.target.files[0]);e.target.value='';};
 $('drop').ondragover=e=>{e.preventDefault();$('drop').classList.add('over');};
 $('drop').ondragleave=()=>$('drop').classList.remove('over');
 $('drop').ondrop=e=>{e.preventDefault();$('drop').classList.remove('over');openFile(e.dataTransfer.files[0]);};
-$('logout').onclick=()=>{keys=null;location.replace('/');};
+$('logout').onclick=()=>work(async()=>{
+  if(keys?.tenant_id)await logout();
+  keys=null;
+  location.replace('/');
+});
+watchSession(()=>{if(keys)location.replace('/');});
 if (window.opener && location.hash==='#connect') {
   const source=window.opener;
   window.addEventListener('message',event=>{
@@ -720,6 +730,7 @@ async function load(page=current) {
   $('stamp').title=preview?'Illustrative data only':'Updated '+new Date().toLocaleTimeString();
   $('parent').textContent=groups[pages.slice(0,pages.indexOf(page)+1).reverse().find(p=>groups[p])];
   nav.querySelectorAll('button').forEach(b=>{b.classList.toggle('on',b.dataset.page===current);b.setAttribute('aria-current',b.dataset.page===current?'page':'false');});
+  if(!preview&&keys?.tenant_id)rememberView(page,$('window').value,environment);
   if(!['Overview','Traffic'].includes(page)){
     const head=view.querySelector('h1')?.parentElement;
     if(head){head.parentElement.insertBefore($('toolbar'),head);$('toolbar').prepend(head);$('toolbar').hidden=false;$('pageTitle').hidden=true;$('analyze').hidden=true;}
@@ -943,12 +954,34 @@ view.oninput=e=>{
   }
 };
 
-if(setup||location.hash==='#signup'||location.hash==='#connect'||location.hash.startsWith('#review=')||location.hash==='#login'){
-  startPreview();
-  $('shell').hidden=true;
-  $('welcome').hidden=false;
-  $('back').textContent='← Back to home';
-  $('back').onclick=()=>location.assign('/');
-  access.then(()=>auth(!setup&&location.hash!=='#signup'));
-}else startPreview();
-if ($('credentials').files.length) openFile($('credentials').files[0]);
+async function boot(){
+  const hash=location.hash;
+  if(hash==='#demo')return startPreview();
+  const config=await access;
+  if(config?.signed_in&&hash!=='#connect'){
+    await work(async()=>{
+      try{
+        const data=await resume();
+        await connect(data,false,true);
+      }catch(error){
+        if(error.status===401||error.status===409)await logout();
+        await startPreview();
+        auth(true);
+        throw error;
+      }
+    });
+    return;
+  }
+  await startPreview();
+  if(setup||['#signup','#login','#connect','#workspace'].includes(hash)||hash.startsWith('#review=')){
+    $('back').textContent='← Back to home';
+    $('back').onclick=()=>location.assign('/');
+    auth(!setup&&hash!=='#signup');
+    if(hash==='#workspace')$('loginError').textContent='Allow cookies for this site, then sign in with your workspace name.';
+  }
+}
+if ($('credentials').files.length)openFile($('credentials').files[0]);
+else boot();
+window.addEventListener('hashchange',()=>{
+  if(location.hash==='#demo'||location.hash.startsWith('#setup=')||location.hash.startsWith('#review='))location.reload();
+});

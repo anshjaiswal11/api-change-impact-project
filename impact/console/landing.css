@@ -183,4 +183,36 @@ footer .wordmark{margin-right:auto}
   dl div{flex-wrap:wrap}
   .closing .btn{width:100%}
 }
+[hidden]{display:none!important}
+#how .textlink{margin-top:28px}
+body:has(dialog[open]){overflow:hidden}
+#accountDialog{width:min(440px,94vw);max-height:94dvh;margin:auto;border:1px solid #d7e1f5;border-radius:22px;box-shadow:0 26px 85px #0c213e38;padding:clamp(22px,5vw,36px);color:var(--ink);background:linear-gradient(#f4f8ff,white 28%);font-size:15px}
+#accountDialog::backdrop{background:#07182f93;backdrop-filter:blur(5px)}
+#accountDialog h2{font-size:30px;letter-spacing:-1.3px;margin:12px 0 8px}
+#accountDialog button{background:transparent;border:0;color:var(--blue)}
+#accountDialog button:hover{color:#0934a4}
+#accountDialog #dismiss{position:absolute;right:12px;top:12px;width:44px;border-radius:50%;color:#435674;font-size:26px;font-weight:400}
+#dismiss:hover{background-color:#e5effe}
+#accountDialog label{display:block;font-weight:600;margin:16px 0 6px;font-size:14px}
+#accountDialog input:not([type=checkbox]){width:100%;font:inherit;font-size:16px;padding:12px 14px;border:1px solid #b9c9df;color:var(--ink);border-radius:10px;background:white}
+#accountDialog .pass{position:relative}
+#accountDialog #password{padding-right:65px}
+#show{position:absolute;right:6px;top:4px;font-size:14px}
+#accountDialog .stay{display:flex;align-items:center;gap:9px;font-weight:450;margin:16px 0;cursor:pointer}
+#remember{width:17px;height:17px;accent-color:var(--blue);margin:0;flex:none}
+#accessError:not(:empty){color:#9c2031;margin-bottom:14px}
+#accountDialog #submitAccount{width:100%;background:var(--blue);color:white;height:50px}
+#accountDialog #submitAccount:hover{background:#113ec2}
+#accountDialog :disabled{opacity:.7;cursor:wait}
+#accountDialog .switch{text-align:center;margin:8px 0;font-size:14px}
+#backup{width:100%;font-size:14px;border-top:1px solid var(--line);padding-top:10px}
+@media(max-width:760px){
+  .account .btn{display:inline-flex;font-size:13px;padding:0 10px;height:40px}
+  .account .btn svg{display:none}
+  .account{gap:9px}
+}
+@media(max-width:390px){
+  .account [data-signup]{display:none}
+  .account #resumeLink{font-size:12px;padding-inline:6px}
+}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}

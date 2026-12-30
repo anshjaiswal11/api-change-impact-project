@@ -9,7 +9,7 @@
   <link rel="preload" href="/console/dm.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/console/news.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/console/landing.css">
-  <script src="/console/landing.js" defer></script>
+  <script src="/console/landing.js" type="module"></script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -27,7 +27,7 @@
     <a href="#product">Product</a><a href="#how">How it works</a><a href="#integrations">Integrations</a>
     <a href="/docs" target="_blank" rel="noopener">API docs <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a>
   </nav>
-  <div class="account"><a href="/app#login">Sign in</a><a class="btn blue" href="#integrations">Get started <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
+  <div class="account"><a id="resumeLink" class="btn blue" href="/app" hidden>Open dashboard →</a><a href="/app#login" data-login>Sign in</a><a class="btn blue" data-signup href="/app#signup">Sign up free <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
     <button type="button" id="toggle" aria-label="Navigation menu" aria-expanded="false" aria-controls="links"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button>
   </div>
 </div></header>
@@ -37,9 +37,9 @@
     <div class="wrap"><div class="intro">
       <p class="eyebrow"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3v12m0 0a3 3 0 1 0 0 6 3 3 0 1 0 0-6ZM19 9a3 3 0 1 0 0-6 3 3 0 1 0 0 6Zm0 0c0 7-11 2-11 9"/></svg> API change intelligence</p>
       <h1 id="promise">Ship API changes<br><em>with confidence.</em></h1>
-      <p class="lead">See which customers a change could affect before you merge. Track live API traffic and investigate failures after you ship.</p>
-      <div class="actions"><a class="btn blue" href="#integrations">Connect your API <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
-      <a class="btn outline" href="/app"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4.8Q6 3 7.6 4l12 7q1.6 1 0 2l-12 7Q6 21 6 19.2Z"/></svg> Explore demo</a></div>
+      <p class="lead">SpecFerry shows which customers an API change could affect. Connect your API and GitHub to review changes before you merge and track errors after release.</p>
+      <div class="actions"><a class="btn blue" data-signup href="/app#signup">Get started free <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
+      <a class="btn outline" href="/app#demo"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4.8Q6 3 7.6 4l12 7q1.6 1 0 2l-12 7Q6 21 6 19.2Z"/></svg> Explore demo</a></div>
     </div></div>
   </section>
   <div class="band"><div class="wrap stack"><span>Works with</span>
@@ -56,7 +56,7 @@
       <h2>Who relies on<br>this field?</h2>
       <p>Removing <code>tracking_code</code> looks simple in a diff. SpecFerry puts the change next to what each customer sent, received or explicitly confirmed.</p>
       <p>Use that evidence to decide who needs a migration plan and where you need more data.</p>
-      <a class="textlink" href="/app">Explore the sample workspace <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
+      <a class="textlink" href="/app#demo">Explore the sample workspace <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
     </div>
     <div class="report">
       <div class="report-head"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#Github"/></svg> <b>Orders API</b> <span>Sample report</span></div>
@@ -74,12 +74,13 @@
   </section>
   <section id="how" class="tint"><div class="wrap space">
     <p class="eyebrow">How it works</p>
-    <h2>From first request to release.</h2>
+    <h2>How SpecFerry works.</h2>
     <div class="steps">
-      <article><span>01</span><h3>Map your traffic</h3><p>Collect route templates, latency and HTTP status. Attach a pseudonymous customer ID to trace requests from an account across endpoints.</p></article>
-      <article><span>02</span><h3>Review the change</h3><p>Compare OpenAPI contracts and check for breaking changes. Add field evidence to see likely impact, then share a summary on the pull request.</p></article>
-      <article><span>03</span><h3>Follow up after release</h3><p>Group recurring failures, check for later successful requests and see which customers still need help. Review incidents and alerts in your workspace.</p></article>
+      <article><span>01</span><h3>Connect your API</h3><p>Create a workspace and install the Node.js or FastAPI collector. As requests arrive, you’ll see the routes they reach, how long they take and which ones fail.</p></article>
+      <article><span>02</span><h3>Check a pull request</h3><p>Connect GitHub or upload two OpenAPI files. SpecFerry compares the old and new versions and flags changes like removing a field or making it required.</p></article>
+      <article><span>03</span><h3>Plan the release</h3><p>Link customer IDs to requests and collect field evidence to see who may need help. Review the suggested fixes, then watch errors and latency after deployment.</p></article>
     </div>
+    <a class="textlink" href="#integrations">Choose how to connect ↓</a>
   </div></section>
   <section id="integrations" class="wrap space">
     <p class="eyebrow">Integrations</p>
@@ -116,7 +117,7 @@
   <section id="faq" class="wrap space split">
     <div><p class="eyebrow">FAQ</p><h2>Before you connect.</h2></div>
     <div>
-    <details><summary>Can I try it without an account?</summary><p><a href="/app">Explore the demo</a> with sample traffic and three fictional customers. Create a workspace to connect your API and save reports. You only need a workspace name and a password.</p></details>
+    <details><summary>Can I try it without an account?</summary><p><a href="/app#demo">Explore the demo</a> with sample traffic and three fictional customers. Create a workspace to connect your API and save reports. You only need a workspace name and a password.</p></details>
     <details><summary>Do I need an OpenAPI file to start?</summary><p>No. The Node.js monitor discovers Express and Fastify route templates as requests arrive. You can download a draft from Investigate. Review it before using it as a contract. Unused routes won’t appear.</p></details>
     <details><summary>What data leaves my server?</summary><p>The runtime collector sends metadata such as method, route template, status and duration. Use pseudonymous IDs for customer attribution. Field collection requires configuration and records field presence without the values. Contracts you submit for comparison go to SpecFerry, so remove secrets and sensitive examples first.</p></details>
     <details><summary>Does a response prove a customer uses a field?</summary><p>No. Receiving a field shows exposure. A client test, SDK signal or direct customer confirmation can establish a dependency. A report with no observed customers cannot establish that a change is safe.</p></details>
@@ -126,8 +127,25 @@
     <details><summary>How do I keep my workspace secure?</summary><p>Keep the ingestion key in server secrets. Save your password in a password manager and store any downloaded workspace file privately. Anyone with that file can access the workspace. Keep test traffic in the sandbox.</p></details>
     </div>
   </section>
-  <section class="closing"><div class="wrap"><h2>Ready to ship?</h2><a class="btn blue" href="#integrations">Connect your API <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a><a class="btn outline" href="/app#signup">Create workspace</a></div></section>
+  <section class="closing"><div class="wrap"><h2>Ready to ship?</h2><a class="btn blue" href="#integrations">Connect your API <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a><a class="btn outline" href="/app#signup" data-signup>Create workspace</a></div></section>
 </main>
-<footer><div class="wrap"><a href="/" class="wordmark"><img src="/console/mark.svg" width="36" height="36" alt="">SpecFerry</a><a href="#product">Product</a><a href="#integrations">Integrations</a><a href="/docs">API docs</a><a href="#faq">FAQ</a><a href="/app#login">Sign in</a></div></footer>
+<footer><div class="wrap"><a href="/" class="wordmark"><img src="/console/mark.svg" width="36" height="36" alt="">SpecFerry</a><a href="#product">Product</a><a href="#integrations">Integrations</a><a href="/docs">API docs</a><a href="#faq">FAQ</a><a href="/app#login" data-login>Sign in</a></div></footer>
+<dialog id="accountDialog" aria-labelledby="accountTitle" aria-describedby="accountIntro">
+  <button type="button" id="dismiss" aria-label="Close">×</button>
+  <img src="/console/mark.svg" width="42" height="42" alt="">
+  <h2 id="accountTitle">Create your workspace</h2>
+  <p id="accountIntro">Start free with a workspace name and password. Connect your API when you’re ready.</p>
+  <form id="homeAuth" method="post">
+    <label for="handle">Workspace name</label>
+    <input id="handle" name="username" required autocomplete="username" autocapitalize="none" spellcheck="false" minlength="3" maxlength="40" pattern="[A-Za-z0-9][A-Za-z0-9_\-]{2,39}" placeholder="e.g. atlas-team" title="Use 3–40 letters, numbers, hyphens or underscores. Start with a letter or number.">
+    <label for="password">Password</label>
+    <div class="pass"><input id="password" name="password" required type="password" autocomplete="new-password" minlength="12" maxlength="128" placeholder="At least 12 characters"><button id="show" type="button">Show</button></div>
+    <label class="stay"><input id="remember" type="checkbox">Keep me signed in for 7 days on this device</label>
+    <p id="accessError" role="alert"></p>
+    <button class="btn blue" id="submitAccount" type="submit">Create workspace →</button>
+    <div class="switch"><span id="ask">Already have a workspace?</span> <button type="button" id="switch">Sign in</button></div>
+  </form>
+  <a href="/app#connect" id="backup">Open a workspace file</a>
+</dialog>
 </body>
 </html>

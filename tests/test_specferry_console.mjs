@@ -1,4 +1,23 @@
 import test from 'node:test';
+import {rememberView,previousView} from '../impact/console/session.js';
+
+test('the browser only persists view preferences and handles unavailable or corrupt storage',t=>{
+  const saved=Object.getOwnPropertyDescriptor(globalThis,'localStorage');
+  t.after(()=>{
+    if(saved)Object.defineProperty(globalThis,'localStorage',saved);
+    else delete globalThis.localStorage;
+  });
+  let value='not valid';
+  Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{
+    getItem:()=>value,setItem:(key,data)=>{value=data;}
+  }});
+  assert.deepEqual(previousView(),{});
+  rememberView('Customers','7d','production');
+  assert.deepEqual(previousView(),{page:'Customers',period:'7d',environment:'production'});
+  Object.defineProperty(globalThis,'localStorage',{configurable:true,get(){throw new Error('blocked');}});
+  rememberView('Contracts','5m','sandbox');
+  assert.deepEqual(previousView(),{});
+});
 import assert from 'node:assert/strict';
 import {example, sampleNames} from '../impact/console/preview.js';
 import {flow, grouped, stats, plot} from '../impact/console/visuals.js';

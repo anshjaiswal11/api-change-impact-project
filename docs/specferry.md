@@ -36,7 +36,7 @@ For both drivers, supply `API_IMPACT_TEST_DATABASE_URL` pointing at an isolated 
 
 ## Using the dashboard
 
-The public overview illustrates the interface with synthetic data calculated in the browser. It makes no writes. Select **Create workspace** to connect a real API, or enable sample data for a private sandbox. **Sign in** also accepts an existing workspace backup for this origin. A tab refresh clears credentials. Press Ctrl+K to find pages and previously loaded customers or endpoints.
+Use **Sign up free** or **Sign in** on the homepage. **Explore demo** opens a read-only example with synthetic data calculated in the browser. **Open a workspace file** accepts an existing backup for this origin. Refresh restores a signed-in workspace and its dashboard view. See [session lifetime and sign-out](console.md#returning-to-a-workspace). Press Ctrl+K to find pages and previously loaded customers or endpoints.
 
 Use **Customers → Add customer → Link consumer** to associate the collector's opaque ID with an organization in the selected environment. **Traffic flow** groups observed requests by mapped account and endpoint, including a separate unmapped group. The dashboard returns the 100 busiest pairs and an omitted-request count. Each side of the diagram shows up to three nodes. Select a node to filter the opposite side and the route table. The trend chart covers two periods. The dashed divider separates the previous and current periods. Rate changes are in percentage points.
 

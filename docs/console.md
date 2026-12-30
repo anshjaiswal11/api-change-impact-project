@@ -20,7 +20,15 @@ The [console](https://api-impact-console.vercel.app/) and [FastAPI reference](ht
 1. Select [Create workspace](https://api-impact-console.vercel.app/app#signup), enter a unique workspace name and choose a password of 12–128 characters. Names are case-insensitive and must start with a letter or digit. Use 3–40 letters, digits, hyphens or underscores.
 2. Leave **Start with sample data** unchecked to work with your API. Check it for an isolated Orders sandbox with three sample accounts. Integration links skip this option and open the live setup for the selected method.
 3. Choose **Create workspace**. An empty workspace opens **Integrations**. The sample opens **Overview**. Use **Settings** to switch views. Existing test integrations remain in the sandbox environment.
-4. Choose **Sign in** and use your name and password to return. Reloading or signing out clears the current in-memory credentials. Use a password manager. There is no email or password reset service.
+4. Use **Sign up free** or **Sign in** directly on the [homepage](https://api-impact-console.vercel.app/). A homepage signup opens an empty workspace. Use the [public demo](https://api-impact-console.vercel.app/app#demo) to explore sample data. Use a password manager. There is no email or password reset service.
+
+### Returning to a workspace
+
+Refresh restores a signed-in workspace, its last dashboard page, environment and monitoring window. The default browser session lasts up to 12 hours. Choose **Keep me signed in for 7 days** on a trusted device to return after a browser restart. Sign out when finished on shared devices. The homepage shows **Open dashboard** during an active session.
+
+Only display preferences are written to local storage. The console uses an encrypted HttpOnly, SameSite=Strict cookie scoped to `/v3/console/` with Secure required outside local development. Passwords are never saved by the application. The cookie holds encrypted workspace credentials and expires at a fixed time. The backend checks current workspace and service credentials on each restore. The existing APIs still use the scoped keys in tab memory. Refresh clears manual GitHub tokens and unsaved edits.
+
+Sign-out removes the browser cookie and tells other open tabs on the same origin to exit. It does not revoke a copied cookie or separately downloaded workspace credentials. Rotate compromised credentials to block restoration. Changing the operator secret invalidates all session cookies. The legacy shared sandbox launcher and deployments with self-service disabled still use in-memory access.
 
 **Workspace → Download workspace file** saves an optional `.impact.json` access file for that site. Select **Open a workspace file** on a trusted device to restore access. This file contains scoped keys and grants admin access. Keep it outside Git. It does not contain the password or a copy of the database. The original private launcher and Orders file still open the original shared demo. They do not grant access to newly created workspaces.
 

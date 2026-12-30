@@ -2,13 +2,15 @@
 import base64
 import hashlib
 import hmac
+import json
 import os
 import secrets
 from datetime import datetime, timezone
 from time import time
 from uuid import uuid4
 
-from fastapi import FastAPI, HTTPException, Request
+from cryptography.fernet import Fernet, InvalidToken
+from fastapi import FastAPI, HTTPException, Request, Response
 from pydantic import Field, SecretStr, field_validator
 
 from .business_models import ConsumerMapping, CustomerInput, TenantCredentials
@@ -33,6 +35,13 @@ class Login(StrictModel):
 
 class Signup(Login):
     demo: bool = Field(default=True, strict=True)
+
+
+class WorkspaceAccess(StrictModel):
+    workspace: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]{2,39}$")
+    admin: SecretStr = Field(max_length=64)
+    report: SecretStr = Field(max_length=64)
+    ingest: SecretStr = Field(max_length=64)
 
 
 def _digest(value: str) -> str:
@@ -129,12 +138,20 @@ def provision(store: EvidenceStore, data: Signup) -> dict:
     return dict(keys, workspace=handle, tenant_id=tenant, service_id=service, demo=data.demo)
 
 
+def _workspace(store: EvidenceStore, handle: str):
+    with store._connection() as conn:
+        return store._execute(conn, """SELECT tenant_id, service_id, salt, demo FROM console_workspaces
+                                      WHERE handle = ?""", (handle,)).fetchone()
+
+
 def login(store: EvidenceStore, data: Login) -> dict:
     handle = data.handle.lower()
-    with store._connection() as conn:
-        row = store._execute(conn, """SELECT tenant_id, service_id, salt, demo FROM console_workspaces
-                                     WHERE handle = ?""", (handle,)).fetchone()
+    row = _workspace(store, handle)
     keys = _keys(data.password, row[2] if row else secrets.token_hex(24))
+    return _access(store, handle, row, keys)
+
+
+def _access(store: EvidenceStore, handle: str, row, keys: dict[str, str]) -> dict:
     if not row or BusinessStore(store).role_for(row[0], _digest(keys["admin"])) != "admin":
         raise HTTPException(401, "Check your workspace name and password.")
     tenant, service, _, demo = row
@@ -146,15 +163,49 @@ def login(store: EvidenceStore, data: Login) -> dict:
 def add_workspace_routes(app: FastAPI, store: EvidenceStore, limiter_key: bytes) -> None:
     enabled = os.getenv("API_IMPACT_SELF_SERVICE") == "1"
 
+    # Only explicit browser sign-ins opt in. Preserve the token-only API for other clients.
+    cipher = Fernet(base64.urlsafe_b64encode(hmac.digest(limiter_key, b"specferry/console/session/v1", "sha256")))
+    cookie = "specferry_session"
+    path = "/v3/console/"
+    week = 7 * 86400
+
+    def browser(request: Request) -> None:
+        if (request.headers.get("sec-fetch-site") not in (None, "same-origin")
+                or request.headers.get("x-impact-console") != "1"):
+            raise HTTPException(403, "Open the console on this site.")
+
+    def secure(request: Request) -> bool:
+        return request.url.scheme == "https" or request.url.hostname not in ("localhost", "127.0.0.1", "::1")
+
+    def save(request: Request, response: Response, data: dict) -> dict:
+        mode = request.headers.get("x-impact-session")
+        if mode in ("browser", "remember"):
+            lifetime = week if mode == "remember" else 12 * 3600
+            raw = json.dumps({"host": request.url.netloc, "until": int(time()) + lifetime, "data": data})
+            response.set_cookie(cookie, cipher.encrypt(raw.encode()).decode(), path=path,
+                                max_age=week if mode == "remember" else None,
+                                secure=secure(request), httponly=True, samesite="strict")
+        return data
+
+    def read(request: Request) -> dict | None:
+        value = request.cookies.get(cookie)
+        if enabled and value:
+            try:
+                session = json.loads(cipher.decrypt(value.encode(), ttl=week))
+            except InvalidToken:
+                return None
+            if session["host"] == request.url.netloc and session["until"] > time():
+                return session["data"]
+        return None
+
     @app.get("/v3/console/config")
-    def config() -> dict:
-        return {"self_service": enabled}
+    def config(request: Request) -> dict:
+        return {"self_service": enabled, "signed_in": read(request) is not None}
 
     def check(request: Request, creating: bool) -> None:
         if not enabled:
             raise HTTPException(403, "Self-service access is disabled on this deployment.")
-        if request.headers.get("sec-fetch-site") == "cross-site" or request.headers.get("x-impact-console") != "1":
-            raise HTTPException(403, "Open the console on this site.")
+        browser(request)
         address = request.client.host if request.client else "unknown"
         if os.getenv("VERCEL") == "1":
             address = request.headers.get("x-vercel-forwarded-for", address).split(",")[0].strip()
@@ -165,11 +216,33 @@ def add_workspace_routes(app: FastAPI, store: EvidenceStore, limiter_key: bytes)
         _consume(store, limits)
 
     @app.post("/v3/console/workspaces", status_code=201)
-    def create(request: Request, data: Signup) -> dict:
+    def create(request: Request, response: Response, data: Signup) -> dict:
         check(request, True)
-        return provision(store, data)
+        return save(request, response, provision(store, data))
 
     @app.post("/v3/console/login")
-    def sign_in(request: Request, data: Login) -> dict:
+    def sign_in(request: Request, response: Response, data: Login) -> dict:
         check(request, False)
-        return login(store, data)
+        return save(request, response, login(store, data))
+
+    @app.post("/v3/console/session")
+    def resume(request: Request, response: Response, backup: WorkspaceAccess | None = None) -> dict:
+        browser(request)
+        if backup:
+            check(request, False)
+            handle = backup.workspace
+            keys = {name: getattr(backup, name).get_secret_value() for name in ("admin", "report", "ingest")}
+        else:
+            data = read(request)
+            if not data:
+                raise HTTPException(401, "Please sign in again.")
+            handle = data["workspace"]
+            keys = {name: data[name] for name in ("admin", "report", "ingest")}
+        # Verify current role and service keys even for a previously valid session.
+        verified = _access(store, handle, _workspace(store, handle), keys)
+        return save(request, response, verified) if backup else verified
+
+    @app.post("/v3/console/logout", status_code=204)
+    def sign_out(request: Request, response: Response) -> None:
+        browser(request)
+        response.delete_cookie(cookie, path=path, secure=secure(request), httponly=True, samesite="strict")

@@ -78,3 +78,54 @@ def test_atomic_creation_and_limits(enabled, backend, database, monkeypatch):
         conn.execute("UPDATE console_limits SET hits = 6 WHERE bucket LIKE 'new:%'")
     assert backend.post(CREATE, headers=HEADERS, json=FORM).status_code == 429
     assert backend.post(LOGIN, headers=HEADERS, json=FORM).status_code == 200
+
+
+def test_browser_session_refresh_logout_and_expiry(enabled, backend, monkeypatch):
+    backend.base_url = "https://testserver"
+    backend.headers.pop("Authorization")
+    session = "/v3/console/session"
+    config = "/v3/console/config"
+    logout = "/v3/console/logout"
+    headers = HEADERS | {"X-Impact-Session": "remember"}
+    assert not backend.get(config).json()["signed_in"]
+    created = backend.post(CREATE, headers=headers, json=FORM | {"demo": False})
+    cookie = created.headers["set-cookie"]
+    for part in ("HttpOnly", "Secure", "Max-Age=604800", "Path=/v3/console/", "SameSite=strict"):
+        assert part in cookie
+    assert all(created.json()[k] not in cookie for k in ("admin", "report", "ingest"))
+    assert FORM["password"] not in cookie
+    assert backend.get(config).json()["signed_in"]
+    assert backend.post(session).status_code == 403
+    for site in ("same-site", "cross-site"):
+        assert backend.post(session, headers=HEADERS | {"Sec-Fetch-Site": site}).status_code == 403
+    restored = backend.post(session, headers=headers)
+    assert restored.json() == created.json()
+    assert restored.headers["cache-control"] == "no-store"
+    assert "set-cookie" not in restored.headers
+    assert backend.post(logout).status_code == 403
+    assert backend.post(logout, headers=HEADERS).status_code == 204
+    assert backend.post(session, headers=HEADERS).status_code == 401
+    signed = backend.post(LOGIN, headers=HEADERS | {"X-Impact-Session": "browser"}, json=FORM)
+    assert "Max-Age" not in signed.headers["set-cookie"]
+    assert backend.post(session, headers=HEADERS).json() == created.json()
+    now = workspaces.time()
+    monkeypatch.setattr(workspaces, "time", lambda: now + 43201)
+    assert backend.post(session, headers=HEADERS).status_code == 401
+    assert not backend.get(config).json()["signed_in"]
+
+
+def test_session_checks_backup_and_revoked_access(enabled, backend, monkeypatch):
+    backend.base_url = "https://testserver"
+    headers = HEADERS | {"X-Impact-Session": "browser"}
+    session = "/v3/console/session"
+    created = backend.post(CREATE, headers=HEADERS, json=FORM)
+    assert "set-cookie" not in created.headers
+    backup = {key: created.json()[key] for key in ("workspace", "admin", "report", "ingest")}
+    assert backend.post(session, headers=headers, json=backup | {"admin": "invalid"}).status_code == 401
+    assert backend.post(session, headers=headers, json=backup).json() == created.json()
+    assert backend.post(session, headers=HEADERS).json() == created.json()
+    monkeypatch.setattr(EvidenceStore, "matches_service_credential", lambda *_: False)
+    assert backend.post(session, headers=HEADERS).status_code == 409
+    backend.cookies.clear()
+    backend.cookies.set("specferry_session", "invalid")
+    assert backend.post(session, headers=HEADERS).status_code == 401
