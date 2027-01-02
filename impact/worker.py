@@ -33,6 +33,19 @@ def targets(store):
             yield tenant, Scope(service_id=service, environment=environment)
 
 
+def scheduled_sweep(app) -> dict | None:
+    """Run a non-destructive sweep. Fence overlapping hosted requests across instances."""
+    store = app.state.evidence
+    if not store.database_url:
+        return sweep(app)
+    with store._connection() as conn:
+        # Transaction-scoped lock works with transaction-pooling proxies. No
+        # customer rows are locked here and a lost connection releases the lock.
+        if not conn.execute("SELECT pg_try_advisory_xact_lock(3119442811)").fetchone()[0]:
+            return None
+        return sweep(app)
+
+
 def sweep(app, *, prune=False):
     store = app.state.evidence
     evaluate, cleanup, deliver = app.state.runtime_tasks

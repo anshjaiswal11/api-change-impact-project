@@ -481,3 +481,42 @@ def test_rollup_late_delivery_replay_and_restore(api, database, tmp_path):
             assert restored.schema_ready()
             with restored._connection() as copy:
                 verify(copy)
+
+
+def test_hosted_worker_scoped_authorization_and_lock(database, monkeypatch):
+    import hashlib
+    import secrets
+    from fastapi.testclient import TestClient
+    from impact.api import create_app
+    from test_api import TOKEN
+
+    path, url = database
+    endpoint = "/v3/internal/worker/run"
+    token = secrets.token_urlsafe(48)
+    monkeypatch.setenv("SPECFERRY_WORKER_SHA256", hashlib.sha256(token.encode()).hexdigest())
+    app = create_app(db_path=path, database_url=url, api_token=TOKEN)
+    with TestClient(app) as client:
+        client.headers.update(auth(TOKEN))
+        provision(client)
+        register(client, INGEST, REPORT)
+        client.headers.pop("Authorization")
+        assert send(client, [event(age=4000)]).is_success
+        for other in (TOKEN, ADMIN, INGEST, REPORT):
+            assert client.post(endpoint, headers=auth(other)).status_code == 401
+        assert client.post(endpoint).status_code == 401
+        assert client.get(ROOT + "/metrics?service_id=orders", headers=auth(token)).status_code == 401
+        assert client.post(endpoint + "?prune=true", headers=auth(token)).status_code == 400
+        if url:
+            with app.state.evidence._connection() as conn:
+                conn.execute("SELECT pg_advisory_xact_lock(3119442811)")
+                assert client.post(endpoint, headers=auth(token)).status_code == 409
+        result = client.post(endpoint, headers=auth(token))
+        assert result.status_code == 200
+        stats = result.json()
+        assert stats["rollup"] == stats["evaluation"] == stats["github_poll"] == 1
+        assert "cleanup" not in stats and all(isinstance(n, int) for n in stats.values())
+        assert token not in result.text
+
+
+def test_hosted_worker_disabled_without_digest(api):
+    assert api.post("/v3/internal/worker/run", headers=auth(ADMIN)).status_code == 401

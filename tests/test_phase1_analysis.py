@@ -191,3 +191,31 @@ def test_oasdiff_timeout_remains_retryable(analyzer, monkeypatch):
     for _ in range(3):
         with pytest.raises(DiffUnavailable, match="did not complete"):
             analyzer.structured_diff(valid, valid, validate=True)
+
+
+def test_reusable_schema_deltas_require_matching_operation_and_reference(analyzer):
+    ref = {"$ref": "#/components/schemas/Status"}
+    before = contract({"/status": {"get": operation(ref)}, "/sync": {"post": operation(ref, request=True)}})
+    before["components"] = {"schemas": {"Status": {
+        "type": "object", "properties": {"latency_ms": {"type": "integer"}},
+    }}}
+    after = deepcopy(before)
+    after["components"]["schemas"]["Status"]["properties"] = {
+        "latency_ms": {"type": "string"}, "unit": {"type": "string"},
+    }
+    raw, _, _ = analyzer.structured_diff(before, after, validate=True)
+    gaps = []
+    findings = normalize(raw, before, after, gaps=gaps)
+    assert not gaps
+    assert len([f for f in findings if f.field_path == "/latency_ms"]) == 3
+    # A structurally identical but unrelated component must stay visible.
+    delta = raw["components"]["schemas"]["modified"]
+    delta["Unrelated"] = deepcopy(delta["Status"])
+    raw["components"]["securitySchemes"] = {"added": ["new_scheme"]}
+    normalize(raw, before, after, gaps=gaps)
+    assert any("Unrelated" in g for g in gaps)
+    assert any("securitySchemes" in g for g in gaps)
+    delta["Status"]["pattern"] = {"to": "new"}
+    gaps.clear()
+    normalize(raw, before, after, gaps=gaps)
+    assert any("Status" in g for g in gaps)

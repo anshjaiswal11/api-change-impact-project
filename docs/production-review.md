@@ -45,7 +45,15 @@ python -m impact.worker --once
 python -m uvicorn app:app --host 127.0.0.1 --port 8000
 ```
 
-Use a secret manager to share the same configuration with one dedicated worker. Run `python -m impact.worker` continuously or schedule `python -m impact.worker --once` every minute. Add `--prune` only when retention is approved. On a hosted deployment provide a separate worker process or scheduler. Running the web server alone does not run the scheduler. Existing installations without the external-worker flag still attempt inline GitHub processing. The worker is needed for recovery.
+### Hosted recovery
+
+On the primary installation the Runtime health workflow calls `POST /v3/internal/worker/run` on Vercel every five minutes. Keep inline GitHub processing enabled for immediate PR feedback. The hosted sweep recovers queued work, updates rollups, evaluates active scopes and retries eligible runtime deliveries. It cannot prune data or accept target arguments. The endpoint requires a separate bearer secret and returns aggregate counters. PostgreSQL rejects overlapping sweeps. A delayed GitHub schedule can delay retries. Use **Actions → Runtime health → Run workflow** to trigger an immediate pass.
+
+For a new installation, update the workflow's fixed destination to your own trusted HTTPS host. Generate an independent high-entropy token and keep it only in the Actions secret `SPECFERRY_WORKER_TOKEN`. Configure its lowercase hex SHA-256 digest in production as `SPECFERRY_WORKER_SHA256`, redeploy and set the Actions variable `SPECFERRY_WORKER_ENABLED=true`. Do not reuse operator or tenant credentials. Without that variable, the existing single-service job remains available under its original opt-in flag.
+
+### Standalone alternative
+
+Use a secret manager to share the same configuration with one dedicated worker. Run `python -m impact.worker` continuously or schedule `python -m impact.worker --once` every minute. Add `--prune` only when retention is approved. Choose one scheduler for a database. Running the web server alone does not run the scheduler. Existing installations without the external-worker flag still attempt inline GitHub processing. The worker is needed for recovery.
 
 The worker discovers active service and environment pairs from events, policies, outcomes and runtime records. Each pass advances at most one day of closed hours per scope. It evaluates health and retries eligible runtime deliveries. Inspect error counters, oldest queued age, rejected batches and watermarks. GitHub deliveries use a scoped unique ID, a 180-second lease and at most four attempts. A lost publish response triggers reconciliation by app ID and comment marker before another write. Reconciliation scans up to 1,000 comments. Test with the installed app before enabling automatic publication. Network partitions and missing GitHub attribution can still require manual review.
 

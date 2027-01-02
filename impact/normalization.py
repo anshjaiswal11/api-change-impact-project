@@ -307,8 +307,11 @@ def _merge_rules(changes: dict, diff: dict, links: dict, gaps: set[str]) -> None
             raise InvalidSpec("Split this analysis into smaller contracts.")
 
 
-def _gaps(raw: dict, candidate: dict) -> set[str]:
+def _gaps(raw: dict, baseline: dict, candidate: dict) -> set[str]:
     gaps = set()
+    components = raw.get("components", {})
+    modified = components.get("schemas", {}).get("modified", {})
+    covered = set()
 
     def check(node, allowed, where):
         for key in node.keys() - set(allowed):
@@ -316,21 +319,39 @@ def _gaps(raw: dict, candidate: dict) -> set[str]:
                 continue
             gaps.add(f"{where} · unsupported {key}")
 
-    def schema(node, where):
+    def schema(node, where, before, after):
+        # oasdiff repeats reusable schema changes at each affected operation.
+        # Match both the actual reference and the entire operation delta.
+        if not node:
+            return
+        ref = before.get("$ref")
+        prefix = "#/components/schemas/"
+        if ref and ref == after.get("$ref") and ref.startswith(prefix):
+            name = ref[len(prefix):]
+            if name in modified and modified[name] == node:
+                covered.add(name)
+        before = _dereference(before, baseline)
+        after = _dereference(after, candidate)
         check(node, ("schemaAdded", "schemaDeleted", "properties", "required", "type", "nullable",
                      "enum", "items", "maxLength", "min"), where)
         for name, child in node.get("properties", {}).get("modified", {}).items():
-            schema(child, where + "/" + _pointer_segment(name))
+            schema(child, where + "/" + _pointer_segment(name),
+                   before.get("properties", {}).get(name, {}), after.get("properties", {}).get(name, {}))
         if "items" in node:
-            schema(node["items"], where + "/*")
+            schema(node["items"], where + "/*", before.get("items", {}), after.get("items", {}))
 
-    def content(node, where):
+    def content(node, where, before, after):
+        before = _dereference(before, baseline).get("content", {})
+        after = _dereference(after, candidate).get("content", {})
         check(node, ("added", "deleted", "modified"), where)
         for media, item in node.get("modified", {}).items():
             check(item, ("schema",), where + " " + media)
-            schema(item.get("schema", {}), where + " " + media)
+            schema(item.get("schema", {}), where + " " + media,
+                   before.get(media, {}).get("schema", {}), after.get(media, {}).get("schema", {}))
 
-    check(raw, ("paths", "_breaking", "info"), "Document")
+    check(raw, ("paths", "_breaking", "info", "components"), "Document")
+    check(components, ("schemas",), "Components")
+    check(components.get("schemas", {}), ("modified",), "Component schemas")
     check(raw.get("paths", {}), ("added", "deleted", "modified"), "Paths")
     for path, delta in raw.get("paths", {}).get("modified", {}).items():
         check(delta, ("operations",), path)
@@ -353,11 +374,17 @@ def _gaps(raw: dict, candidate: dict) -> set[str]:
                             gaps.add(f"{where} · unsupported added {loc} parameter {name}")
             body = op.get("requestBody", {})
             check(body, ("added", "deleted", "required", "content"), where + " request")
-            content(body.get("content", {}), where + " request")
+            previous = _dereference(baseline["paths"].get(path, {}), baseline).get(method.lower(), {})
+            current = _dereference(candidate["paths"].get(path, {}), candidate).get(method.lower(), {})
+            content(body.get("content", {}), where + " request",
+                    previous.get("requestBody", {}), current.get("requestBody", {}))
             check(op.get("responses", {}), ("added", "deleted", "modified"), where + " responses")
             for status, response in op.get("responses", {}).get("modified", {}).items():
                 check(response, ("content",), where + " response " + status)
-                content(response.get("content", {}), where + " response " + status)
+                content(response.get("content", {}), where + " response " + status,
+                        previous.get("responses", {}).get(status, {}), current.get("responses", {}).get(status, {}))
+    for name in modified.keys() - covered:
+        gaps.add(f"Component schema {name} · change not fully traced to an operation")
     return gaps
 
 
@@ -381,7 +408,7 @@ def normalize(diff: dict, baseline: dict, candidate: dict, *, rules=None, gaps=N
             if len(changes) > MAX_FINDINGS:
                 raise InvalidSpec(f"Split this analysis into documents with at most {MAX_FINDINGS} findings.")
         links = {}
-        issues = _gaps(diff, candidate)
+        issues = _gaps(diff, baseline, candidate)
         _merge_rules(changes, diff, links, issues)
         if not changes and baseline != candidate and any(baseline.get(k) != candidate.get(k)
                                                         for k in baseline.keys() | candidate.keys() if k != "info"):

@@ -13,8 +13,31 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  worker:
+    if: vars.SPECFERRY_WORKER_ENABLED == 'true' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Run bounded recovery and health checks
+        env:
+          WORKER_TOKEN: ${{ secrets.SPECFERRY_WORKER_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$WORKER_TOKEN"
+          result=$(curl --fail --silent --show-error --max-time 245 --request POST \
+            --header @- https://api-impact-console.vercel.app/v3/internal/worker/run \
+            <<< "Authorization: Bearer $WORKER_TOKEN")
+          jq -e 'type == "object" and (.github_poll == 1) and
+            all(.[]; type == "number")' <<< "$result" >/dev/null
+          jq -c '{github_poll, github_queued, github_running, github_failed,
+            oldest_queued_seconds, rollup, evaluation, delivery, delivery_failed}' <<< "$result"
+          jq -e 'all(to_entries[]; ((.key | contains("_error_")) or .key == "delivery_failed") | not)
+            and (.oldest_queued_seconds // 0) < 1800' <<< "$result" >/dev/null
+
   evaluate:
-    if: vars.API_IMPACT_RUNTIME_ENABLED == 'true' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    if: vars.SPECFERRY_WORKER_ENABLED != 'true' && vars.API_IMPACT_RUNTIME_ENABLED == 'true' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-latest
     timeout-minutes: 4
     steps:

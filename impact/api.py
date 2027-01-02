@@ -136,6 +136,11 @@ def create_app(
         hashlib.sha256(value).hexdigest()
         for value in [operator_token, *collector_tokens.values(), *report_tokens.values()]
     }
+    worker_digest = os.getenv("SPECFERRY_WORKER_SHA256", "")
+    if worker_digest:
+        if not re.fullmatch("[0-9a-f]{64}", worker_digest) or worker_digest in environment_digests:
+            raise RuntimeError("Configure a separate SHA-256 digest for the scheduled worker.")
+        environment_digests.add(worker_digest)
     binary = shutil.which(oasdiff_path or os.environ.get("OASDIFF_BIN", "oasdiff"))
     if binary is None:
         raise RuntimeError("Install oasdiff 1.45.0 or set OASDIFF_BIN to its executable.")
@@ -177,6 +182,21 @@ def create_app(
             hashlib.sha256(credentials.credentials.encode()).digest(), operator_digest,
         ):
             raise unauthorized()
+
+    @app.post("/v3/internal/worker/run", include_in_schema=False)
+    def scheduled_worker(credentials: Credentials, request: Request):
+        if not worker_digest or not credentials or not secrets.compare_digest(
+            hashlib.sha256(credentials.credentials.encode()).hexdigest(), worker_digest
+        ):
+            raise unauthorized()
+        if request.query_params or request.headers.get("content-length", "0") != "0":
+            raise HTTPException(400, "This job accepts no parameters.")
+        from .worker import scheduled_sweep
+
+        stats = scheduled_sweep(app)
+        if stats is None:
+            raise HTTPException(409, "Worker already running.")
+        return stats
 
     def matches_service_token(service_id: str, purpose: str, supplied: bytes, configured: bytes | None) -> bool:
         supplied_digest = hashlib.sha256(supplied)
