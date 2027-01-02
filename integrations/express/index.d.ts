@@ -6,11 +6,13 @@ export interface MonitorOptions<Request> {
   apiVersion?: string;
   sampleRate?: number;
   maxPending?: number;
+  flushIntervalMs?: number;
   accountId?: (request: Request) => string | undefined | null;
   identityKey?: string;
   consumerId?: (request: Request) => string | undefined | null;
   routeTemplate?: (request: Request) => string | undefined;
   dependencies?: Record<string,string>;
+  fields?: {method:string;path:string;status?:number;requestFields?:string[];responseFields?:string[]};
   review?: object;
   waitUntil?: (job: Promise<void>) => void;
 }
@@ -19,7 +21,7 @@ export interface Monitor<Request> {
   captureException(req: Request, error: unknown): void;
   errors(err: unknown, req: Request, res: unknown, next: (err: unknown) => void): void;
   stats(): {queued:number; delivered:number; dropped:number; pending:number;
-            unsupported:number; identityErrors:number; captureErrors:number};
+            unsupported:number; identityErrors:number; captureErrors:number;retryAt:number;duplicateRegistrations:number};
   flush(): Promise<void>;
   close(): Promise<void>;
 }

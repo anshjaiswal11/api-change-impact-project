@@ -3,7 +3,7 @@ const { AsyncLocalStorage } = require('node:async_hooks');
 const { randomUUID, createHash } = require('node:crypto');
 const { channel } = require('node:diagnostics_channel');
 const legacy = require('./apiImpact.js');
-const { sendBatch, pseudonymousAccount, waitUntil } = legacy.internal;
+const { sendBatch, pseudonymousAccount, waitUntil, register, compile, fieldMatches } = legacy.internal;
 const { localReview } = require('./review.js');
 
 const installed = new WeakMap();
@@ -32,14 +32,16 @@ function template(path) {
   return result.length<=512 ? result : null;
 }
 
-function queueFor(host, service, token, capacity, schedule) {
+function queueFor(host, service, token, capacity, schedule, flushIntervalMs) {
   const counts = { queued:0, delivered:0, dropped:0, pending:0, unsupported:0, identityErrors:0, captureErrors:0 };
   const queues = new Map();
   let active, wake;
+  counts.retryAt=0;
+  counts.duplicateRegistrations=0;
   // Keep normal traffic off the request path. Flush early on capacity and explicit shutdown.
   function scheduleDrain() {
     active = new Promise(resolve=>{
-      const timer=setTimeout(resolve,1000);
+      const timer=setTimeout(resolve,flushIntervalMs);
       wake=()=>{clearTimeout(timer);resolve();};
     }).then(drain);
     try { schedule(active); } catch { counts.captureErrors++; }
@@ -50,7 +52,8 @@ function queueFor(host, service, token, capacity, schedule) {
         if (!list.length) continue;
         const batch=list.splice(0,100);
         const events=batch[0].counts ? mergeBuckets(batch) : batch;
-        const ok = await sendBatch(host + path.replace('{service}', service), token, JSON.stringify({ events }));
+        const ok = Date.now()>=counts.retryAt && await sendBatch(host + path.replace('{service}', service),
+          token, JSON.stringify({events}), until=>{counts.retryAt=until;});
         counts.pending -= batch.length;
         counts[ok ? 'delivered' : 'dropped'] += batch.length;
       }
@@ -63,7 +66,7 @@ function queueFor(host, service, token, capacity, schedule) {
     if (!queues.has(path)) queues.set(path,[]);
     queues.get(path).push(event);
     if (!active) scheduleDrain();
-    if (counts.pending>=100) wake();
+    if (queues.get(path).length>=100 || counts.pending>=capacity) wake();
   }
   return { counts, push, flush:async()=>{while (active) {wake();await active;}} };
 }
@@ -151,11 +154,13 @@ function monitor(app, options={}) {
   const environment = options.environment ?? process.env.API_IMPACT_ENVIRONMENT ?? 'production';
   const apiVersion = options.apiVersion ?? process.env.API_IMPACT_VERSION;
   const identityKey = options.identityKey ?? process.env.API_IMPACT_IDENTITY_KEY;
+  const flushIntervalMs=options.flushIntervalMs??1000;
   const capacity = options.maxPending ?? 2048, rate = options.sampleRate ?? 1;
   if (!framework || typeof token!=='string' || !/^[!-~]{16,4096}$/.test(token) ||
       typeof service!=='string' || !validId.test(service) || typeof environment!=='string' ||
       !/^[a-z][a-z0-9_-]{0,31}$/.test(environment) || environment==='legacy' ||
       (apiVersion!==undefined && (typeof apiVersion!=='string'||!/^[A-Za-z0-9_.+-]{1,80}$/.test(apiVersion))) ||
+      !Number.isInteger(flushIntervalMs) || flushIntervalMs<100 || flushIntervalMs>120000 ||
       !Number.isInteger(capacity) || capacity<1 || capacity>100000 ||
       !Number.isFinite(rate) || rate<0 || rate>1 ||
       (options.accountId && (typeof options.accountId!=='function'||typeof identityKey!=='string'||identityKey.length<16)) ||
@@ -168,8 +173,15 @@ function monitor(app, options={}) {
       throw new Error('Specify up to 32 unique external origins with opaque aliases.');
     aliases.set(target,name);
   }
+  const fields = options.fields;
+  if (fields && (framework!=='express' || !(options.accountId || options.consumerId) ||
+      !methods.has(fields.method) || !fields.path?.startsWith('/') || template(fields.path)!==fields.path ||
+      (fields.requestFields===undefined && fields.responseFields===undefined) ||
+      !Number.isInteger(fields.status??200) || (fields.status??200)<200 || (fields.status??200)>299))
+    throw new Error('Choose an Express JSON operation, approved pointers and trusted identity.');
+  const requestRules=compile(fields?.requestFields), responseRules=compile(fields?.responseFields);
   const rules = options.review && localReview(options.review,service,environment);
-  const queue = queueFor(host,service,token,capacity,options.waitUntil??waitUntil);
+  const queue = queueFor(host,service,token,capacity,options.waitUntil??waitUntil,flushIntervalMs);
   const context = new AsyncLocalStorage(), states = new WeakMap();
   let closed=false, restore=()=>{}, unsubscribe=()=>{};
   function consumer(req) {
@@ -210,16 +222,41 @@ function monitor(app, options={}) {
         api_version:apiVersion,consumer_id:id,status_code:status,observed_at:new Date().toISOString(),
         duration_ms:elapsed(s.start),sample_rate:rate,error,diagnostics,
       });
+      if (s.fields && id && !error && status===(fields.status??200) && path===fields.path)
+        queue.push('/v2/services/{service}/evidence',{
+          event_id:randomUUID(),kind:'interaction_seen',observed_at:new Date().toISOString(),
+          environment,method:s.method,path_template:path,status_code:status,consumer_id:id,
+          identity_kind:options.accountId?'pseudonymous':'application_account',source:'express',...s.fields
+        });
       if (rules && !error && status>=200 && status<300 && path)
         rules(req,s.method,path,id,queue.push);
     } catch { queue.counts.captureErrors++; }
   }
   function begin(req,res,next) {
     const method=req.method;
-    const sampled=Math.random()<rate;
-    if (closed || (!sampled && !rules) || !methods.has(method) || states.has(req)) return next();
+    if (closed || !methods.has(method) || states.has(req)) return next();
+    const ownsRuntime=register(req,service,environment,'runtime');
+    if (!ownsRuntime) queue.counts.duplicateRegistrations++;
+    const sampled=ownsRuntime && Math.random()<rate;
+    if (!sampled && !rules && !fields) return next();
     const s={start:performance.now(),method,sampled,done:false,mounts:new Map(),calls:[],omitted:0,open:0};
     states.set(req,s);
+    if (fields && fields.method===method && typeof res.json==='function' &&
+        register(req,service,environment,'fields:'+method+':'+fields.path+':'+(fields.status??200))){
+      const original=res.json;
+      res.json=function(body){
+        try {
+          if (res.statusCode===(fields.status??200) && template(route(req,s))===fields.path && !s.fields){
+            const json=req.get('content-type')?.split(';')[0].trim().toLowerCase()==='application/json';
+            const plain=(req.get('content-encoding')||'identity').toLowerCase()==='identity';
+            const sent=json && plain?fieldMatches(req.body,requestRules):null;
+            const received=fieldMatches(body,responseRules);
+            if (sent!==null || received!==null) s.fields={request_fields:sent,response_fields:received};
+          }
+        }catch{queue.counts.captureErrors++;}
+        return original.apply(this,arguments);
+      };
+    }
     res.once('finish',()=>complete(req,res));
     res.once('close',()=>complete(req,res,'connection'));
     if (aliases.size) return context.run(s,next);

@@ -15,6 +15,7 @@ from .runtime_models import (
     Resolve, Review, Scope, SECONDS, Window,
 )
 from .runtime_store import RuntimeStore
+from .rollups import compressed
 from .investigations import investigate, issue_inbox, observed_contract
 
 
@@ -33,7 +34,7 @@ Offset = Annotated[int, Query(ge=0)]
 State = Annotated[str | None, Query(pattern=r"^[a-z_]{1,32}$")]
 
 
-def add_runtime_routes(router: APIRouter, evidence, role, admin, adapters=None) -> None:
+def add_runtime_routes(router: APIRouter, evidence, role, admin, adapters=None):
     store = RuntimeStore(evidence)
     api = APIRouter(prefix="/runtime", tags=["Runtime health"], dependencies=[Depends(role)])
     write = [Depends(admin)]
@@ -85,19 +86,41 @@ def add_runtime_routes(router: APIRouter, evidence, role, admin, adapters=None) 
     def inventory(tenant_id: OpaqueId, query: Filters) -> dict:
         return investigation(tenant_id, query, observed_contract)
 
+    @api.get("/capture-budget")
+    def capture_status(tenant_id: OpaqueId, target: Target):
+        from .workspaces import capture_budget
+        with store.session(tenant_id,target) as session:
+            if not store._execute(session.conn,"SELECT 1 FROM console_workspaces WHERE tenant_id=?", (tenant_id,)).fetchone():
+                return {"limited": False}
+            gap = store._execute(session.conn, "SELECT rejected_at,rejected_batches FROM capture_interruptions WHERE tenant_id=?",
+                                 (tenant_id,)).fetchone()
+        limits = capture_budget(evidence,tenant_id)
+        return {"limited":True, **limits,
+                 "last_rejected_at":datetime.fromtimestamp(gap[0],timezone.utc) if gap else None,
+                "rejected_batches":gap[1] if gap else 0,
+                "coverage":"unknown" if gap or any(not item["remaining"] for item in limits.values()) else "unverified"}
+
     @api.get("/dashboard")
     def dashboard(tenant_id: OpaqueId, target: Target, window: Window | None = None) -> dict:
         now = utcnow()
         with store.session(tenant_id, target) as session:
             query = MetricsQuery(**target.model_dump(), window=window or session.policy.window, limit=10)
-            samples = session.samples(now - timedelta(seconds=2 * SECONDS[query.window]), now)
+            start = now - timedelta(seconds=2 * SECONDS[query.window])
+            samples, rollup = compressed(session, start, now)
+            if samples is None:
+                samples = session.samples(start, now)
             panels = {group: diagnostics(session, query.model_copy(update={"group_by": group}), now, samples)
                       for group in ("service", "endpoint", "customer", "version")}
             releases = session.records("deployment", limit=3)
             series = timeline(samples, now - timedelta(seconds=2 * SECONDS[query.window]), now, session.policy.min_samples)
             flow = traffic_flow(samples, now - timedelta(seconds=SECONDS[query.window]))
-            del samples
-            return {**target.model_dump(), "as_of": now, "flow": flow, **panels, "timeline": series, "error_budget": budget(session, now),
+            objective = session.policy.objectives
+            if rollup and objective.window == query.window:
+                from .runtime_metrics import error_budget
+                slo = error_budget(panels["service"]["items"][0]["observed"], objective)
+            else:
+                slo = budget(session, now)
+            return {**target.model_dump(), "as_of": now, "rollup": rollup, "flow": flow, **panels, "timeline": series, "error_budget": slo,
                     "active_anomalies": session.records("anomaly", active=True, limit=20),
                     "open_incidents": session.records("incident", active=True, limit=20),
                     "deployments": [deployment_comparison(session, release, now) for release in releases]}
@@ -249,3 +272,4 @@ def add_runtime_routes(router: APIRouter, evidence, role, admin, adapters=None) 
             return session.save("delivery", current, current.updated_at)
 
     router.include_router(api)
+    return run_evaluation, prune, retry

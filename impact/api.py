@@ -147,7 +147,11 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         try:
-            store.initialize()
+            if os.getenv("SPECFERRY_MIGRATIONS") == "verify":
+                if not store.schema_ready():
+                    raise RuntimeError("Run python -m impact.migrate before starting this release.")
+            else:
+                store.initialize()
         except (sqlite3.Error, psycopg.Error):
             raise RuntimeError("Could not initialize the impact database.") from None
         yield
@@ -184,6 +188,8 @@ def create_app(
 
     def authorize_report(service_id: OpaqueId, credentials: Credentials, request: Request) -> None:
         if credentials is None:
+            if service_id not in report_tokens and app.state.workspace_role(request,service_id,"report"):
+                return None
             raise unauthorized()
         supplied = credentials.credentials.encode()
         if secrets.compare_digest(hashlib.sha256(supplied).digest(), operator_digest):
@@ -194,6 +200,8 @@ def create_app(
 
     def authorize_ingestion(service_id: OpaqueId, credentials: Credentials, request: Request) -> bool:
         if credentials is None:
+            if service_id not in collector_tokens and app.state.workspace_role(request,service_id,"ingest"):
+                return False
             raise unauthorized()
         supplied = credentials.credentials.encode()
         if secrets.compare_digest(hashlib.sha256(supplied).digest(), operator_digest):
@@ -458,6 +466,7 @@ def create_app(
         deleted, cutoff = store.expire_evidence(service_id, before)
         return {"deleted": deleted, "retained_since": cutoff}
 
+    app.state.evidence = store
     add_workspace_routes(app, store, operator_digest)
     add_business_routes(app, store, bearer, require_operator, environment_digests, contract_diff, authorize_ingestion, runtime_adapters, partner_destinations)
     add_service_lifecycle_preview(app, store, contract_diff, authorize_report)

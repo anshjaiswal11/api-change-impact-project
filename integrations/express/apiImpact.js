@@ -13,9 +13,21 @@ const blocked = new Set([
   'refreshtoken', 'idtoken', 'credentials', 'credential', 'sessiontoken',
 ]);
 
-async function sendBatch(url, token, body) {
+// Also works when the standalone kit and npm package are installed separately.
+const registration = Symbol.for('specferry.collectors.v1');
+function register(req, service, environment, signal) {
+  const keys=req[registration]??=new Set();
+  const key=JSON.stringify([service,environment,signal]);
+  if (keys.has(key)) return false;
+  keys.add(key);
+  return true;
+}
+
+async function sendBatch(url, token, body, onLimit=()=>{}) {
+  let retry=0;
   for (const delay of [0, 150, 500]) {
-    if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+    if (delay) await new Promise(resolve=>setTimeout(resolve,Math.max(delay,retry)));
+    retry=0;
     try {
       const result = await fetch(url, {
         method: 'POST',
@@ -26,6 +38,11 @@ async function sendBatch(url, token, body) {
       });
       await result.body?.cancel().catch(() => {});
       if (result.ok) return true;
+      const header=result.headers?.get('Retry-After');
+      if (header) {
+        retry=/^[0-9]+$/.test(header)?Number(header)*1000:Math.max(0,Date.parse(header)-Date.now())||0;
+        if (retry>2500) { onLimit(Date.now()+retry); return false; }
+      }
       if (result.status < 500 && result.status !== 429 && result.status !== 408) break;
     } catch {
       // Transient delivery failures get a bounded retry with the original event ID.
@@ -198,6 +215,7 @@ function observeInteractionJson({
     const now = Date.now();
     if (!service || !/^[A-Za-z0-9_-]{1,64}$/.test(service) || !token || request.method !== method
         || now < start || now >= end || Math.random() >= sampleRate) return next();
+    if (!register(request,service,environment,'fields:'+method+':'+path+':'+status)) return next();
     const original = response.json.bind(response);
     response.json = (body) => {
       try {
@@ -262,6 +280,7 @@ function observeRuntime({
 
   function collect(request, response, next) {
     if (closed || request.method !== method || Math.random() >= sampleRate) return next();
+    if (!register(request,service,environment,'runtime')) return next();
     const start = performance.now();
     let recorded = false;
     function finish(error) {
@@ -316,5 +335,5 @@ function observeRuntime({
 module.exports = { observeAccountJson, observeProbeJson, observeInteractionJson, observeRuntime };
 // Shared implementation for the packaged automatic collector and the standalone kit.
 Object.defineProperty(module.exports, 'internal', { value: {
-  sendBatch, waitUntil, pseudonymousAccount, compile, fieldMatches,
+  sendBatch, waitUntil, pseudonymousAccount, compile, fieldMatches, register,
 } });

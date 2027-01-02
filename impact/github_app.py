@@ -3,6 +3,7 @@ import hashlib
 import hmac
 import json
 import logging
+import os
 import secrets
 from time import time
 from uuid import uuid4
@@ -50,15 +51,24 @@ def comment(report, test: bool, business=None, snapshot=None, origin="") -> str:
     if business:
         review += f"Mapped accounts for review · {business.summary.accounts_by_exposure['observed']} observed, " \
                   f"{business.summary.accounts_by_exposure['confirmed']} confirmed.\n\n"
-        if validation := (snapshot or {}).get("validation"):
+        validations = [v for v in [(snapshot or {}).get("validation"),
+                                   *(snapshot or {}).get("other_validations", [])] if v]
+        if len(validations)>1:
+            review += "Rule sets can overlap. Do not sum these samples.\n\n"
+        for validation in validations:
             c = validation["counts"]
-            review += "Approved local checks · "
+            bundle = validation["bundle"]
+            review += f"Approved local checks · {bundle['method']} · set {bundle['bundle_id'][:8]} · "
             if c["baseline_valid"]:
                 review += (f"{c['would_fail']} of {c['baseline_valid']} baseline-valid requests would fail "
                            f"({validation['failure_percent']}%). {validation['mapped_partners']} mapped partners sent failures. ")
             else:
                 review += "No baseline-valid samples. Impact remains unknown. "
             review += f"{validation['unevaluated']} unevaluated, {c['preexisting']} pre-existing failures.\n\n"
+            review += (f"Skipped bodies {c['skipped_body']} · sampled out {c['sampled_out']} · "
+                       f"dropped {c['dropped']} · missing identity {c['missing_identity']}.\n\n")
+        if validations:
+            review += "A passing sample cannot clear a partner. Check coverage per integration before release.\n\n"
         else:
             review += "No matching local validation sample for this revision.\n\n"
         review += f"[Private release report (sign in)]({origin}/#review={business.report_id})\n\n"
@@ -246,7 +256,7 @@ def add_github_routes(app, router, store, admin, diff):
             save_settings(store, conn, tenant_id, settings)
         return {"connection": settings, "report": report, "business_report_id": business.report_id}
 
-    def process(tenant, service, current, pull, job_id):
+    def process(tenant, service, current, pull, job_id, lease):
         installation, rid, name, key, settings = current
         where = " WHERE link_id=? AND pull_number=? AND job_id=?"
         args = (key, pull, job_id)
@@ -259,7 +269,7 @@ def add_github_routes(app, router, store, admin, diff):
                                               source="github", pull=pull)
             if revision != repo.revision(pull):
                 raise HTTPException(409, "Stale revision.")
-            # Serialize only the final publish, so a disconnect or newer job invalidates this run.
+            # Fence the job before making remote calls. No network I/O under the write lock.
             with store._write(tenant) as conn:
                 row = sql(conn, "SELECT comment_id FROM github_jobs" + where, args).fetchone()
                 if not row:
@@ -267,9 +277,19 @@ def add_github_routes(app, router, store, admin, diff):
                 if current != link(conn, tenant):
                     sql(conn, "UPDATE github_jobs SET state='superseded'" + where, args)
                     return
-                cid = repo.publish(pull, row[0], comment(report, config.test, business, snapshot, enabled().origin))
+                if not sql(conn,"SELECT 1 FROM github_outbox WHERE job_id=? AND lease=? AND available>?",
+                           (job_id,lease,int(time()))).fetchone():
+                    return
+            cid = row[0] or repo.advisory(pull,enabled().id)
+            if revision != repo.revision(pull):
+                raise HTTPException(409,"Stale revision.")
+            cid = repo.publish(pull, cid, comment(report, config.test, business, snapshot, enabled().origin))
+            with store._write(tenant) as conn:
+                if current != link(conn,tenant):
+                    return
                 sql(conn, """UPDATE github_jobs SET state='published',updated=?,report_id=?,comment_id=?,review_id=?""" + where,
                     (int(time()), str(report.report_id), cid, str(business.report_id), *args))
+            return True
         except Exception as exc:
             LOG.warning("GitHub analysis failed (%s)", type(exc).__name__)
             with store._write(tenant) as conn:
@@ -293,17 +313,76 @@ def add_github_routes(app, router, store, admin, diff):
                     raise HTTPException(409, "Connection changed.")
                 sql(conn, "UPDATE github_jobs SET merge_state='saved',merge_review_id=?" + where,
                     (str(business.report_id), *params))
+            return True
         except Exception as exc:
             LOG.warning("Merged review failed (%s)", type(exc).__name__)
             with store._write(tenant) as conn:
                 sql(conn, "UPDATE github_jobs SET merge_state='failed'" + where, params)
+
+    def run_job(delivery):
+        stamp, lease = int(time()), str(uuid4())
+        with db._connection() as conn:
+            task = sql(conn, """SELECT tenant_id,link_id,pull_number,job_id,merged,attempts
+                    FROM github_outbox WHERE delivery=?""", (delivery,)).fetchone()
+        if not task:
+            return
+        tenant, key, pull, job, merged, attempts = task
+        with store._write(tenant) as conn:
+            if sql(conn, """SELECT 1 FROM github_outbox WHERE link_id=? AND pull_number=?
+                    AND state='running' AND available>?""", (key,pull,stamp)).fetchone():
+                return
+            claim = sql(conn, """UPDATE github_outbox SET state='running',lease=?,available=?,attempts=attempts+1
+                WHERE delivery=? AND attempts=? AND available<=? AND state IN ('queued','running')""",
+                (lease,stamp+180,delivery,attempts,stamp))
+            if not claim.rowcount:
+                return
+            current = link(conn, tenant)
+            row = sql(conn, """SELECT job_id,report_id,merge_delivery,state,merge_state FROM github_jobs
+                        WHERE link_id=? AND pull_number=?""", (key,pull)).fetchone()
+            if not current or current[3]!=key or not row or (row[2] if merged else row[0])!=job:
+                sql(conn,"UPDATE github_outbox SET state='superseded' WHERE delivery=?", (delivery,))
+                return
+            if (row[4]=="saved" if merged else row[3]=="published"):
+                sql(conn,"UPDATE github_outbox SET state='done' WHERE delivery=?", (delivery,))
+                return
+            if attempts>=4:
+                sql(conn,"UPDATE github_outbox SET state='failed' WHERE delivery=?", (delivery,))
+                return
+            service = sql(conn,"SELECT service_id FROM console_workspaces WHERE tenant_id=?", (tenant,)).fetchone()[0]
+        if merged:
+            success = merged_review(tenant,service,current,pull,job,row[1])
+        else:
+            success = process(tenant,service,current,pull,job,lease)
+        with store._write(tenant) as conn:
+            state = "done" if success else "failed" if attempts>=3 else "queued"
+            sql(conn,"UPDATE github_outbox SET state=?,available=?,lease=NULL WHERE delivery=? AND lease=?",
+                (state,int(time())+30*2**attempts,delivery,lease))
+
+    def drain_jobs():
+        with db._connection() as conn:
+            pending = sql(conn,"""SELECT delivery FROM github_outbox WHERE available<=?
+                AND state IN ('queued','running') ORDER BY available LIMIT 25""",(int(time()),)).fetchall()
+        for (delivery,) in pending:
+            run_job(delivery)
+        return len(pending)
+
+    app.state.drain_github = drain_jobs
+
+    def enqueue(conn, tenant, key, pull, delivery, job, merged, tasks):
+        stamp = int(time())
+        sql(conn,"""INSERT INTO github_outbox VALUES (?,?,?,?,?,?,'queued',0,?,NULL,?)""",
+            (delivery,tenant,key,pull,job,int(merged),stamp,stamp))
+        if os.getenv("SPECFERRY_EXTERNAL_WORKER") != "1":
+            tasks.add_task(run_job,delivery)
 
     def queue(tenant, pull, delivery, tasks, expected=None, *, merged=False):
         with store._write(tenant) as conn:
             current = link(conn, tenant)
             if not current or (expected and current[:3] != expected):
                 return {"ignored": True}
-            service = sql(conn, "SELECT service_id FROM console_workspaces WHERE tenant_id=?", (tenant,)).fetchone()[0]
+            delivery = digest(current[3] + ":" + delivery)
+            if sql(conn,"SELECT 1 FROM github_outbox WHERE delivery=?", (delivery,)).fetchone():
+                return {"duplicate": True}
             if merged:
                 prior = sql(conn, """SELECT report_id,merge_state,merge_delivery FROM github_jobs
                     WHERE link_id=? AND pull_number=? AND state='published'""", (current[3], pull)).fetchone()
@@ -313,7 +392,7 @@ def add_github_routes(app, router, store, admin, diff):
                     return {"duplicate": True}
                 sql(conn, """UPDATE github_jobs SET merge_state='processing',merge_delivery=?,merge_review_id=NULL
                     WHERE link_id=? AND pull_number=?""", (delivery, current[3], pull))
-                tasks.add_task(merged_review, tenant, service, current, pull, delivery, prior[0])
+                enqueue(conn,tenant,current[3],pull,delivery,delivery,True,tasks)
                 return {"queued": True}
             job = str(uuid4())
             now = int(time())
@@ -326,7 +405,7 @@ def add_github_routes(app, router, store, admin, diff):
                 (current[3], pull, delivery, job, now, now-180))
             if not result.rowcount:
                 return {"duplicate": True}
-        tasks.add_task(process, tenant, service, current, pull, job)
+            enqueue(conn,tenant,current[3],pull,delivery,job,False,tasks)
         return {"queued": True}
 
     @routes.post("/pulls/{pull}", status_code=202)

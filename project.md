@@ -1,5 +1,9 @@
 # SpecFerry · API Change Impact
 
+## Production review · supervised pilot
+
+The [pilot runbook](docs/production-review.md) covers the shipping example, evidence gates, dashboard capacity, team access, GitHub recovery and database revision 12. Commercial validation and unrestricted production rollout remain open.
+
 ## Node monitoring and investigations · 0.10.0
 
 The [Node package](integrations/express/README.md) discovers served routes and supports customer mapping, local validation and opt-in upstream observations. The [investigation workflow](docs/investigations.md) groups exceptions, checks for later customer success and creates an observed OpenAPI draft. Explicit field confirmation is still separate.

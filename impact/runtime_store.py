@@ -24,6 +24,10 @@ class Sample(NamedTuple):
     error: str | None
     sampling: float
     diagnostics: RuntimeDiagnostics | None = None
+    weight: int = 1
+    first: datetime | None = None
+    fastest: float | None = None
+    total_ms: float | None = None
 
     @property
     def failed(self) -> bool:
@@ -89,6 +93,12 @@ class RuntimeStore(BusinessStore):
             with closing(conn.cursor()) as cur:
                 cur.executemany(sql.replace("?", "%s") if self.evidence.database_url else sql,
                                 [(service, key, *row) for key, row in rows.items()])
+            # Reopen only closed hours affected by newly accepted late events.
+            for env in {row[0] for row in rows.values()}:
+                first = min(row[1] for row in rows.values() if row[0] == env)
+                hour = first[:13] + ":00:00.000000+00:00"
+                self._execute(conn, """UPDATE runtime_watermarks SET through_at=?
+                    WHERE service_id=? AND environment=? AND through_at>?""", (hour, service, env, hour))
         return len(rows)
 
     @contextmanager
@@ -139,6 +149,8 @@ class RuntimeSession:
         result = self.store._execute(self.conn, """DELETE FROM runtime_events WHERE service_id = ? AND environment = ?
             AND event_id IN (SELECT event_id FROM runtime_events WHERE service_id = ? AND environment = ?
             AND observed_at < ? ORDER BY observed_at LIMIT 10000)""", (*self.scope[1:], *self.scope[1:], self.cutoff))
+        self.store._execute(self.conn, """DELETE FROM runtime_rollups
+            WHERE service_id=? AND environment=? AND bucket<?""", (*self.scope[1:], self.cutoff))
         self.audit("runtime_events_pruned", self.cutoff)
         return result.rowcount
 

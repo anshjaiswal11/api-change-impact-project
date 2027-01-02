@@ -25,7 +25,7 @@ function resetTabs(){
 async function post(route,body,remember){
   const response=await fetch('/v3/console/'+route,{
     method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(50000),
-    headers:{'Content-Type':'application/json','X-Impact-Console':'1',
+    headers:{'Content-Type':'application/json','X-Impact-Console':'1','X-Impact-Access':'reference',
       ...(body?{'X-Impact-Session':remember?'remember':'browser'}:{})},
     body:body?JSON.stringify(body):undefined
   });
@@ -39,9 +39,15 @@ async function post(route,body,remember){
   return {...data,origin:location.origin};
 }
 
-export async function authenticate(handle,password,creating,demo,remember){
+export async function authenticate(handle,password,creating,demo,remember,code){
   if(!password.trim())throw new Error('Choose a password with at least 12 characters.');
-  const data=await post(creating?'workspaces':'login',{handle,password,...(creating?{demo}:{})},remember);
+  const data=await post(creating?'workspaces':'login',{handle,password,...(creating?{demo}:code?{code}:{})},remember);
+  resetTabs();
+  return data;
+}
+
+export async function memberLogin(handle,password,member,invitation,remember,code){
+  const data=await post('member-login',{handle,password,member,...(code?{code}:{}),...(invitation?{invitation}:{})},remember);
   resetTabs();
   return data;
 }

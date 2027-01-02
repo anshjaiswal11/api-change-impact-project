@@ -1,5 +1,5 @@
 import {monitoring} from './monitor.js';
-import {authenticate,restoreBackup,resume,logout,watchSession,rememberView,previousView} from './session.js';
+import {memberLogin,authenticate,restoreBackup,resume,logout,watchSession,rememberView,previousView} from './session.js';
 import {facts,readable,healthBand,sampleState,reportOverview,nextStep} from './insights.js';
 import {parseContract} from './github.js';
 import {grouped,stats,flow,plot} from './visuals.js';
@@ -18,6 +18,7 @@ import {environment, selectEnvironment, tenant, service, serviceId, runtime, sco
 
 const $ = id => document.getElementById(id);
 const paths = {
+  Review:'M6 3h12v18H6z M9 8h6 M9 13l2 2 4-4',
   Issues:'M4 4h16v16H4z M8 9h8 M8 13h5 M8 17h3',
   Endpoints:'M8 5h13 M8 12h13 M8 19h13 M3 5h1 M3 12h1 M3 19h1',
   Investigate:'M10 3a7 7 0 1 0 0 14 7 7 0 1 0 0-14 M15 15l6 6 M5 10h3l1-3 2 6 1-3h3',
@@ -56,7 +57,7 @@ $('refresh').innerHTML=icon('Refresh');
 const nav = document.querySelector('nav');
 const labels={Traffic:'Traffic flow',History:'Release reviews',Workspace:'Settings',Connect:'Integrations',Contracts:'API contracts'};
 const groups={Overview:'Workspace',Contracts:'Change impact',Investigate:'Monitoring',Connect:'Manage'};
-const pages=['Overview','Issues','Endpoints','Traffic','Customers','Contracts','History','Investigate','Incidents','Alerts','Connect','Workspace'];
+const pages=['Overview','Review','Issues','Endpoints','Traffic','Customers','Contracts','History','Investigate','Incidents','Alerts','Connect','Workspace'];
 nav.innerHTML=pages.map(name=>(groups[name]?`<h3>${groups[name]}</h3>`:'')+`<button data-page="${name}">${icon(name)}${labels[name]||name}</button>`).join('');
 const esc = value => String(value ?? '—').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const pct = value => value == null ? '—' : (value*100).toFixed(1)+'%';
@@ -78,10 +79,13 @@ let keys, dashboard, current='Overview', loading=false, graph='requests', report
 const view=$('view');
 const live=connector({call,esc,action,tag,card,heading,results,notify,load,table,completed});
 let trafficKnown, timer, receipt;
+function repositoryConnectedLabel(){
+  return receipt==='SpecFerry received production data from your API.'?'Runtime connected':'Integration complete';
+}
 function integrationNotice(){
   if(!receipt||preview||environment!=='production')return '';
   return `<section class="integration-done" role="status">${icon('Rate')}<div>
-    <strong>Integration complete</strong><p>${esc(receipt)}</p></div>
+    <strong>${repositoryConnectedLabel()}</strong><p>${esc(receipt)}</p></div>
     ${live.connection()?action('View integration','page','Connect'):action('Review contracts','page','Contracts')}</section>`;
 }
 async function completed(repository,automatic){
@@ -159,6 +163,7 @@ function mode(value) {
   receipt=null;
   selectEnvironment(value);
   $('window').value=value==='production'||keys.demo===false?'24h':'5m';
+  lastRange='';
   inbox=resources=null;
   Object.assign(filter,{offset:0,search:'',category:'all',sort:'events'});
   resourceFilter.offset=0;
@@ -175,7 +180,7 @@ function notify(text='',error=false) {
 async function call(path,role='admin',body,method=body?'POST':'GET') {
   if (new URL(path,location.origin).origin!==location.origin) throw new Error('Invalid workspace request.');
   const response=await fetch(path,{method,cache:'no-store',redirect:'error',
-    headers:{Authorization:'Bearer '+keys[role],...(body?{'Content-Type':'application/json'}:{})},
+    headers:{...(keys.session?{'X-Impact-Console':'1','X-Impact-Access':'reference'}:{Authorization:'Bearer '+keys[role]}),...(body?{'Content-Type':'application/json'}:{})},
     body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(50000)});
   const data=await response.json().catch(()=>({}));
   if (!response.ok) {
@@ -210,13 +215,14 @@ async function work(fn) {
 }
 async function connect(data,creating=false,restoring=false) {
   if (!data || data.origin!==location.origin || typeof data.workspace!=='string' ||
-      typeof data.admin!=='string' || !/^biz_[A-Za-z0-9_-]{43}$/.test(data.admin) ||
-      ![data.ingest,data.report].every(k=>typeof k==='string' && /^[A-Za-z0-9_-]{43}$/.test(k))) {
+      (data.session!==true && (typeof data.admin!=='string' || !/^biz_[A-Za-z0-9_-]{43}$/.test(data.admin) ||
+      ![data.ingest,data.report].every(k=>typeof k==='string' && /^[A-Za-z0-9_-]{43}$/.test(k))))) {
     throw new Error('Choose a private workspace file created on this site.');
   }
   const legacy=configure(data);
   const viewState=restoring&&!setup&&!location.hash?previousView():{};
-  keys={origin:location.origin,workspace:data.workspace,admin:data.admin,report:data.report,ingest:data.ingest,
+  $('download').hidden=!!data.session;
+  keys={session:data.session,mfa:data.mfa,member:data.member,role:data.role,origin:location.origin,workspace:data.workspace,admin:data.admin,report:data.report,ingest:data.ingest,
     ...(!legacy?{tenant_id:data.tenant_id,service_id:data.service_id,demo:data.demo}:{})};
   let message='';
   try {
@@ -233,9 +239,13 @@ async function connect(data,creating=false,restoring=false) {
     nav.querySelector('[data-page="Connect"]').hidden=legacy;
     preview=false;
     githubState=null;
-    const saved=!legacy && await live.restore();
+    const saved=!legacy && keys.role!=='reader' && await live.restore();
     trafficKnown=creating||viewState.waiting===true?false:undefined;
-    if(!legacy&&!creating&&!setup&&!pending&&!viewState.page&&!saved&&!location.hash.startsWith('#review=')){
+    if(keys.role==='reader'){
+      nav.querySelector('[data-page="Connect"]').hidden=true;
+      if(viewState.page==='Connect')viewState.page='Overview';
+    }
+    if(keys.role!=='reader'&&!legacy&&!creating&&!setup&&!pending&&!viewState.page&&!saved&&!location.hash.startsWith('#review=')){
       try{trafficKnown=await live.traffic();}catch{ /* The setup panel retries the status check. */ }
     }
     mode(saved || trafficKnown || keys.demo===false || (setup&&!legacy)?'production':'sandbox');
@@ -249,7 +259,8 @@ async function connect(data,creating=false,restoring=false) {
       pending=null;
       await load('Contracts');
       message='Review your drafts and select Analyze impact to save your report.';
-    }else if(setup&&!legacy&&environment==='production'){
+    }else if(keys.role==='reader')await load('Overview');
+    else if(setup&&!legacy&&environment==='production'){
       await load(setupOptions[setup][0]);
     }else if(environment==='production'&&trafficKnown)await completed();
     else await load(environment==='production'&&!saved?'Connect':'Overview');
@@ -284,6 +295,8 @@ const openFile=file=>work(async()=>{
 let signingIn=false;
 function toggleLogin(login) {
   signingIn=login;
+  $('codeEntry').hidden=$('teamEntry').hidden=!login;
+  $('otp').value='';
   $('welcomeTitle').textContent=login?'Welcome back':'Create your workspace';
   $('intro').textContent=login?'Sign in to continue where you left off.':'See which customers an API change could affect. Connect your API and GitHub repository.';
   if(setup)$('intro').textContent=setupOptions[setup][1];
@@ -312,8 +325,10 @@ $('auth').onsubmit=e=>{
     const password=$('password').value;
     const creating=!signingIn;
     $('progress').textContent=creating?'Creating your private workspace…':'Signing in…';
-    const data=await authenticate(handle,password,creating,!setup&&$('demo').checked,$('remember').checked);
-    $('password').value='';
+    const member=$('member').value.trim().toLowerCase();
+    const code=$('otp').value.trim();
+    const data=signingIn&&$('teamEntry').open&&member?await memberLogin(handle,password,member,$('invitation').value.trim(),$('remember').checked,code):await authenticate(handle,password,creating,!setup&&$('demo').checked,$('remember').checked,code);
+    $('invitation').value=$('password').value='';
     if (creating) toggleLogin(true);
     $('progress').textContent=creating?'Preparing your dashboard…':'Opening workspace…';
     await connect({...data,origin:location.origin},creating);
@@ -576,10 +591,39 @@ function monitorGuide(){
   return healthBand(dashboard.service.items[0],{esc,action,icon,windowLabel:$('window').selectedOptions[0].text,
     windowKey:$('window').value,production:environment==='production',demo:keys?.demo!==false});
 }
+// The same five synthetic successful calls feed both alternatives.
+function shipping(limit=5){
+  const sample=[['Atlas Supply',[9,8,3]],['Nova Retail',[4,7]],['Orbit Labs',[]]];
+  const failures=(values,bound)=>values.filter(n=>n>bound).length;
+  const total=sample.reduce((n,[,v])=>n+failures(v,limit),0);
+  const rows=sample.map(([name,values])=>[name,values.length,
+    ...[5,10].map(n=>values.length?failures(values,n)+' would fail':'No checks'),
+    !values.length?'Check collector and identity':failures(values,limit)?'Request partner test':'Insufficient sample']);
+  return heading('Review a shipping change','Synthetic example · POST /orders · 5 successful requests')+
+    card('Shorten carrier from 30 characters',`<div class="pad">
+      <div class="controls">${[5,10].map(n=>`<button data-cmd="bound" data-id="${n}" aria-pressed="${n===limit}" class="${n===limit?'primary':''}">Limit ${n}</button>`).join('')}</div>
+      <h2 class="decision" role="status">${total} of 5 requests would fail at ${limit} characters</h2>
+      <p>${limit===5?'Both measured partners need a test.':'No observed violations. Both samples are too small to clear a partner.'}
+      Orbit Labs has no measurements. Keep the wider limit while gathering evidence.</p></div>`+
+      table(['Partner','Evaluated','Limit 5','Limit 10','Action at '+limit],rows)+
+      '<p class="pad">The same five checks cover both options. Two partners fail only at 5. None fail at both limits. One partner has unknown impact.</p>')+
+    card('What if we remove tracking_code?', '<div class="pad"><p>Atlas confirmed its client reads the field. Nova received it but has not confirmed use. Ask for a client test before removal.</p><p>Example owner · Integration lead · Due before the next release</p></div>'+
+      '<div class="pad controls"><a href="/app#setup=openapi">Review my last API change →</a>'+action('Investigate a failure','page','Issues')+'</div>');
+}
+let lastRange='';
+function rangeError(){
+  const key=$('window').value;
+  const ranges=['1m','5m','15m','1h','24h','7d'];
+  const shorter=ranges[Math.max(0,ranges.indexOf(key)-1)];
+  return '<section class="card pad" role="alert"><h2>Metrics unavailable</h2><p>Could not load '+esc($('window').selectedOptions[0].text)+
+    '. '+(lastRange?'Last successful dashboard · '+esc(lastRange)+'. ':'')+'Check collector access or retry with a shorter window.</p><div class="controls">'+
+    action(key==='1m'?'Retry':'Try '+shorter,'widen',shorter)+action('Customers','customers')+action('Incidents','page','Incidents')+'</div></section>';
+}
+
 function overview(){
   const pair=dashboard.service.items[0], empty=!pair.observed.requests;
   const detail='<div id="detail"></div>';
-  const intro=integrationNotice()+monitorGuide();
+  const intro=integrationNotice()+monitorGuide()+'<div class="controls">'+action('Review a change','page',preview?'Review':'Contracts')+action('Investigate a failure','page','Issues')+'</div>';
   if(empty)return intro+githubGuide()+changeList()+detail+coveragePanel(pair);
   return intro+stats(dashboard,icon)+
     '<div class="charts service-charts">'+trend()+monitor.queue(inbox)+'</div>'+
@@ -614,11 +658,13 @@ API_IMPACT_INGEST_TOKEN=<paste ingestion key in your server secrets>`;
     <pre>${esc(env)}</pre>${action('Copy ingestion key','copy')}
     <p>Initialize immediately after creating your app, before registering routes or plugins.</p>
     <pre>const { monitor } = require('@specferry/node');
-const sf = monitor(app);</pre>
+const sf = monitor(app, {flushIntervalMs: 60000});</pre>
+    <p>For persistent servers, allow a minute for the first batch. Flush on shutdown. For serverless functions, omit the interval and check your daily budget.</p>
     <p>Restart your server and call an endpoint. Production setup opens Overview when traffic arrives. Add <code>app.use(sf.errors)</code> after Express routes and before your error handler for grouped exceptions. Fastify captures them automatically.</p>
     <details><summary>Identify customers and upstream APIs</summary>
     <p>Replace the monitor call above. Choose an authenticated opaque ID, then link it in Customers. Only approved destination aliases leave your server.</p>
     <pre>const sf = monitor(app, {
+  flushIntervalMs: 60000,
   consumerId: req =&gt; req.auth?.opaqueConsumerId,
   apiVersion: process.env.API_IMPACT_VERSION,
   dependencies: { carrier: 'https://carrier.example.com' }
@@ -715,26 +761,31 @@ function directory(){
     (accounts.cursor||more?'<div class="pad controls">'+(accounts.cursor?action('First page','directory'):'')+more+'</div>':'')+
     '<div id="ids"></div>',action('Add customer','account'));
 }
-function customers() {
+function customerHealth() {
   const rows=dashboard.customer.items.map(({subject,observed:m,health,open_incident_ids})=>[
     esc(names[subject]||subject),num(m.requests),pct(m.success_rate),m.errors_5xx,ms(m.p95_ms),
     healthLabel(m,health),open_incident_ids.length,action('Inspect','customer',subject)]);
+  return (!dashboard.customer.items.length?coveragePanel(dashboard.service.items[0]):'')+
+    card('Customer health',table(['Account','Requests','Success','5xx','P95','Health','Incidents',''],rows,'No mapped requests in this period. Collect authenticated requests and link their consumer IDs below.')+scopeHint(dashboard.customer.items,'customer'));
+}
+function customers(){
   return heading('Customers','Runtime diagnostics for mapped accounts in the selected window.')+
-    (!dashboard.customer.items.length?coveragePanel(dashboard.service.items[0]):'')+
-    card('Customer health',table(['Account','Requests','Success','5xx','P95','Health','Incidents',''],rows,'No mapped requests in this period. Collect authenticated requests and link their consumer IDs below.')+scopeHint(dashboard.customer.items,'customer'))+
-    '<div id="detail"></div>'+(preview?'':'<div id="directory">'+directory()+'</div>');
+    (preview?customerHealth():'<div id="directory">'+directory()+'</div><div id="customerHealth"><p class="pad">Loading customer health…</p></div>')+
+    '<div id="detail"></div>';
 }
 async function incidents(){
   const list=await rt('/incidents');
   const rows=list.items.map(i=>[esc(i.summary),status(i.severity),status(i.status),time(i.detected_at),
     action('Review','inspect',i.incident_id),['resolved','closed'].includes(i.status)?esc(i.resolution_notes):action('Resolve','resolve',i.incident_id)]);
+  const anomalies=await rt('/anomalies',undefined,undefined,'&status=active').catch(()=>null);
+  dashboard={active_anomalies:anomalies?.items||[]};
   const findings=dashboard.active_anomalies.map(a=>{
     const format=a.metric.endsWith('_ms')?ms:a.metric==='requests'?num:pct;
     return [esc(a.group+': '+a.subject),esc(readable(a.metric)),format(a.baseline),format(a.observed),status(a.severity),action('Investigate','create',a.anomaly_id)];
   });
   return heading('Incidents','Open a case from a detection or record an issue manually.')+
     card('Recent incidents',table(['Summary','Severity','State','Opened','','Resolution'],rows),action('New incident','create'))+
-    '<div id="detail"></div>'+card('Active anomalies',table(['Scope','Metric','Baseline','Observed','Severity',''],findings,'No active detections.'),action('Evaluate now','evaluate'));
+    '<div id="detail"></div>'+card('Active anomalies',table(['Scope','Metric','Baseline','Observed','Severity',''],findings,anomalies?'No active detections.':'Anomalies unavailable. Your incident list is up to date.'),action('Evaluate now','evaluate'));
 }
 async function alerts(){
   const list=await rt('/alerts',undefined,undefined,'&limit=100');
@@ -815,7 +866,11 @@ async function historyPage(){
     (!saved.length?githubGuide():'')+'<div id="detail"></div>'+card('Deprecations',table(['Version','Route','Component','State','Sunset'],lifecycle));
 }
 function workspace(){
-  const backup=card('Workspace access',`<div class="pad">
+  const backup=keys.session?card('Workspace access',`<div class="pad">
+    <p>Signed in as ${esc(keys.member||keys.workspace)} · ${esc(keys.role)}. Sessions expire automatically.</p>
+    ${keys.mfa?tag('Authenticator enabled','green'):action('Enable authenticator','mfa')}
+    ${keys.role==='owner'?action('Invite a member','invite')+action('Revoke access','revoke')+action('Rotate ingestion key','copy'):''}
+    <p class="small">Service · ${esc(serviceId)}</p></div>`):card('Workspace access',`<div class="pad">
     <p>${keys.tenant_id?'Sign in with your workspace name and password whenever you return. A file is optional.':'Use the original launcher or your private file to return to this workspace.'}</p>
     ${action('Download workspace file','backup')}
     <p class="small">This backup grants access to ${esc(keys.workspace)}. Keep it private and out of Git. It contains access keys, not a copy of your data.</p>
@@ -852,21 +907,34 @@ collector = FastAPICollector(
 }
 let draftReports=new Map(),keepDetail=false;
 async function load(page=current) {
+  if(page==='Review'&&!preview)page='Contracts';
+  nav.querySelector('[data-page="Review"]').hidden=!preview;
   const github=!preview&&keys.tenant_id&&['Overview','Contracts','History'].includes(page)?live.githubStatus():null;
   const runtimePage=['Overview','Traffic','Customers','Incidents'].includes(page);
   if(page==='Customers'&&!preview&&current!=='Customers')await accountPage();
+  let unavailable=false;
   if(runtimePage){
     if(preview)dashboard=example($('window').value,previewTime);
     else{
-      const [metrics,history]=await Promise.all([rt('/dashboard',undefined,undefined,'&window='+$('window').value),
-        page==='Overview'?call(service+'/impact-reports','report'):null]);
-      dashboard=metrics;
-      if(environment==='production'&&dashboard.service.items[0].observed.requests)trafficKnown=true;
-      if(history)recent=history.reports.filter(r=>r.environment===environment);
+      if(page==='Incidents'||page==='Customers'){
+        dashboard=null;
+      }else{
+        const [metrics,history]=await Promise.allSettled([rt('/dashboard',undefined,undefined,'&window='+$('window').value),
+          page==='Overview'?call(service+'/impact-reports','report'):null]);
+        dashboard=metrics.value;
+        unavailable=metrics.status==='rejected';
+        if(!unavailable){
+          lastRange=$('window').selectedOptions[0].text+' · '+time(dashboard.as_of);
+          if(environment==='production'&&dashboard.service.items[0].observed.requests)trafficKnown=true;
+        }
+        if(page==='Overview')recent=(history.value?.reports||[]).filter(r=>r.environment===environment);
+        if(history.status==='rejected')notify('Release history is unavailable. Retry in Release reviews.',true);
+      }
     }
   }
   if(github)githubState=await github;
-  if(page==='Overview'){
+
+  if(page==='Overview'&&!unavailable){
     const m=dashboard.service.items[0].observed;
     inbox={requests:m.requests,total:0,items:[]};
     if(m.failed){
@@ -875,14 +943,34 @@ async function load(page=current) {
   }
   if(focus&&(!['Overview','Traffic'].includes(page)||!dashboard?.flow.links.some(l=>l[['customer','endpoint'][focus.side]]===focus.id)))focus=null;
   if(current!==page){investigationOffset=0;investigationVersion='';}
-  const render={Issues:issues,Endpoints:endpointPage,Investigate:investigate,Traffic:traffic,Connect:live.render,Overview:overview,Customers:customers,Incidents:incidents,Alerts:alerts,Contracts:contracts,History:historyPage,Workspace:workspace};
-  const content=preview&&!['Overview','Traffic','Customers','Contracts','Issues','Endpoints'].includes(page)?samplePage(page):await render[page]();
+  const render={Review:shipping,Issues:issues,Endpoints:endpointPage,Investigate:investigate,Traffic:traffic,Connect:live.render,Overview:overview,Customers:customers,Incidents:incidents,Alerts:alerts,Contracts:contracts,History:historyPage,Workspace:workspace};
+  let content;
+  if(unavailable){
+    content=rangeError();
+  }else if(['Issues','Endpoints','Investigate'].includes(page)&&!preview){
+    try{content=await render[page]();}
+    catch{content=heading(page,'')+rangeError();}
+  }else content=preview&&!['Overview','Review','Traffic','Customers','Contracts','Issues','Endpoints'].includes(page)?samplePage(page):await render[page]();
+  if(page==='Overview'&&dashboard?.rollup){
+    const watermark=dashboard.rollup.through;
+    content+='<p class="small">Latency percentiles use the upper value of each band. '+(watermark?'Aggregated through '+time(watermark)+'. Later requests are included from raw events.':'Summarized from raw events.')+'</p>';
+  }
   current=page;
   const toolbar=$('toolbar');
   if(toolbar.firstElementChild!==$('pageTitle'))toolbar.firstElementChild.remove();
   view.before(toolbar);
   $('pageTitle').hidden=$('analyze').hidden=false;
   view.innerHTML=content;
+  if(page==='Customers'&&!preview){
+    const health=$('customerHealth');
+    const period=$('window').value;
+    rt('/dashboard',undefined,undefined,'&window='+period).then(result=>{
+      if(!health.isConnected||period!==$('window').value)return;
+      dashboard=result;
+      lastRange=$('window').selectedOptions[0].text+' · '+time(result.as_of);
+      health.innerHTML=customerHealth();
+    }).catch(()=>{if(health.isConnected)health.innerHTML=rangeError();});
+  }
   if(page==='Connect'&&!preview){
     live.chooseRoute();
     const head=view.querySelector('h1')?.parentElement;
@@ -898,6 +986,20 @@ async function load(page=current) {
       head.insertAdjacentHTML('afterend',`<section class="card pad connect">
         <div class="row"><p>Monitor Express or Fastify without an OpenAPI file or GitHub repository.</p>${action('Set up Node.js','page','Investigate')}</div>${python}</section>`);
     }
+  }
+  if(keys?.session&&!preview)for(const button of view.querySelectorAll('[data-cmd="copy"]')){
+    button.hidden=keys.role!=='owner';
+    button.textContent='Issue or rotate ingestion key';
+  }
+  if(!preview&&['Overview','Connect','Investigate'].includes(page)){
+    const panel=document.createElement('p');
+    panel.className='small pad';
+    view.append(panel);
+    rt('/capture-budget').then(budget=>{
+      if(!budget.limited)return panel.remove();
+      panel.textContent='Capture batches remaining · '+budget.daily.remaining+' today · '+budget.minute.remaining+' this minute. '+
+        (budget.coverage==='unknown'?'Coverage unknown. '+budget.rejected_batches+' batches rejected. '+(budget.last_rejected_at?'Last rejection '+time(budget.last_rejected_at)+'. ':'')+'Check the collector and repeat measurements across the gap.':'Verify collection for each route and partner.');
+    }).catch(()=>{panel.textContent='Capture budget unavailable. Coverage unknown.';});
   }
   if($('metric'))$('metric').value=graph;
   $('period').hidden=!runtimePage&&!['Issues','Endpoints'].includes(page)&&!(page==='Investigate'&&!preview);
@@ -973,6 +1075,7 @@ async function command(cmd,id){
     await access;
     return auth(false);
   }
+  if(cmd==='bound'){view.innerHTML=shipping(Number(id));return;}
   if(cmd==='widen'){
     const prior=$('window').value;
     $('window').value=id;
@@ -1019,6 +1122,40 @@ async function command(cmd,id){
   if(cmd.startsWith('live:') && keys.tenant_id) return live.command(cmd.slice(5),id,()=>mode('production'));
   if(cmd==='ping' && environment!=='sandbox') return;
   if(cmd==='backup') return downloadWorkspace();
+  if(keys.session&&cmd==='mfa'){
+    const {secret,challenge}=await call('/v3/console/mfa/start','admin',undefined,'POST');
+    return promptForm('Set up an authenticator',
+      '<p>Enter this private setup key in your authenticator app. Choose time-based codes. Setup expires in 10 minutes.</p><pre>'+esc(secret)+'</pre>'+
+      '<label>Password<input name="password" type="password" autocomplete="current-password" required></label>'+
+      '<label>Six-digit code<input name="code" pattern="[0-9]{6}" autocomplete="one-time-code" required></label>',
+      'Enable authenticator',async data=>{
+        const result=await call('/v3/console/mfa/confirm','admin',{...data,challenge});
+        keys.mfa=true;
+        setTimeout(()=>openPanel('Save your single-use recovery code',
+          '<p>Store this separately from your password. Use it with your password if you lose your authenticator.</p><pre>'+esc(result.recovery)+'</pre>'),0);
+        return ['Workspace','Authenticator enabled.'];
+      });
+  }
+  if(keys.session&&['invite','revoke','copy'].includes(cmd)){
+    if(keys.role!=='owner')throw new Error('Ask the workspace owner to manage access.');
+    const rotate=cmd==='copy',revoke=cmd==='revoke';
+    const fields=rotate?'<p>This replaces the current key immediately. Update every collector. Other sessions and old backup files will expire.</p><label>Workspace password<input name="password" type="password" autocomplete="current-password" required></label>':
+      '<label>Member name<input name="member" pattern="[a-z][a-z0-9_\\-]{2,39}" required></label>'+
+      (revoke?'<p>Remove the membership, pending invitation and all sessions for this name.</p>':'<label>Access<select name="role"><option value="reader">Read only</option><option value="admin">Administrator</option></select></label>');
+    return promptForm(rotate?'Rotate ingestion key':revoke?'Revoke access':'Invite a team member',fields,
+      rotate?'Replace key':revoke?'Revoke member':'Create invitation',async data=>{
+        const base='/v3/console/';
+        const result=revoke?await call(base+'members/'+encodeURIComponent(data.member),'admin',undefined,'DELETE'):
+          await call(base+(rotate?'rotate-ingestion':'invitations'),'admin',rotate?{...data,handle:keys.workspace}:data);
+        $('fields').replaceChildren();
+        if(!revoke){
+          const secret=result.ingest||result.invitation;
+          setTimeout(()=>openPanel(rotate?'New ingestion key':'One-time invitation',
+            '<p>'+(rotate?'Copy this key now and save it in your server’s secret manager.':'Share privately with '+esc(data.member)+' for '+esc(keys.workspace)+'. Expires in 24 hours. Open /app#login and choose team sign-in.')+'</p><pre>'+esc(secret)+'</pre>'),0);
+        }else notify('Access revoked.');
+        return [];
+      },true);
+  }
   if(cmd==='copy'){
     await navigator.clipboard.writeText(keys.ingest);
     notify('Ingestion key copied. Store it in your server’s private environment.');
@@ -1120,6 +1257,8 @@ nav.onclick=e=>{
   const page=e.target.closest('[data-page]')?.dataset.page;
   if(page) work(async()=>{if(matchMedia('(max-width:850px)').matches)document.body.classList.remove('toggled');await load(page);window.scrollTo(0,0);});
 };
+$('inspector').addEventListener('close',()=>$('panelBody').replaceChildren());
+$('modal').addEventListener('close',()=>$('fields').replaceChildren());
 $('panelClose').onclick=()=>$('inspector').close();
 $('panelBody').onclick=e=>{
   const b=e.target.closest('[data-cmd]');
@@ -1176,6 +1315,7 @@ view.oninput=e=>{
 
 async function boot(){
   const hash=location.hash;
+  if(hash==='#shipping'){await startPreview();return load('Review');}
   if(hash==='#demo')return startPreview();
   const config=await access;
   if(config?.signed_in&&hash!=='#connect'){

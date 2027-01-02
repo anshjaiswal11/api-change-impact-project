@@ -161,6 +161,8 @@ def aggregate(store, conn, bundle: RuleSet, owners: dict) -> dict:
     total = Counts()
     consumers = defaultdict(Counts)
     days = defaultdict(Counts)
+    spans = {}
+    last = None
     rows = store.evidence._stream(
         conn,
         """SELECT counts_json FROM review_counts
@@ -171,16 +173,22 @@ def aggregate(store, conn, bundle: RuleSet, owners: dict) -> dict:
         if i >= 100000:
             raise BusinessLimit("Split the review into smaller sampling windows.")
         event = Bucket.model_validate_json(raw)
+        last = event.minute
         total.add(event.counts)
         days[event.minute.date().isoformat()].add(event.counts)
         if event.consumer_id:
             if event.consumer_id not in consumers and len(consumers) >= 2500:
                 raise BusinessLimit("Too many consumers in this review.")
             consumers[event.consumer_id].add(event.counts)
+            if event.counts.baseline_valid:
+                spans.setdefault(event.consumer_id, [event.minute, event.minute])[1] = event.minute
     failed = {k for k, c in consumers.items() if c.would_fail}
     return dict(
         bundle=bundle.model_dump(mode="json"),
         counts=total.model_dump(),
+        last_measurement=utc_timestamp(last) if last else None,
+        measured_minutes={k: int((b-a).total_seconds() // 60) for k, (a,b) in spans.items()},
+        last_evaluated={k: utc_timestamp(b) for k, (_, b) in spans.items()},
         daily={day: c.model_dump() for day, c in days.items()},
         consumers={k: c.model_dump() for k, c in consumers.items()},
         affected_consumers=len(failed),
@@ -191,15 +199,15 @@ def aggregate(store, conn, bundle: RuleSet, owners: dict) -> dict:
     )
 
 
-def revision_snapshot(store, conn, report) -> dict | None:
+def revision_snapshots(store, conn, report) -> list[dict]:
     tech = report.technical_report
     if not tech.candidate_git_sha:
-        return None
-    row = store._execute(
+        return []
+    rows = store._execute(
         conn,
         """SELECT rules_json FROM review_rules WHERE tenant_id=? AND service_id=?
         AND environment=? AND revision=? AND baseline_digest=? AND candidate_digest=?
-        ORDER BY issued_at DESC LIMIT 1""",
+        ORDER BY issued_at DESC, bundle_id DESC LIMIT 33""",
         (
             report.tenant_id,
             report.service_id,
@@ -208,11 +216,11 @@ def revision_snapshot(store, conn, report) -> dict | None:
             tech.baseline_digest,
             tech.candidate_digest,
         ),
-    ).fetchone()
-    if not row:
-        return None
+    ).fetchall()
+    if len(rows) > 32:
+        raise BusinessLimit("Too many matching rule sets for one snapshot. Review individual bundle IDs.")
     owners = {m.consumer_id: item.account.customer_id for item in report.customers for m in item.mappings}
-    return aggregate(store, conn, RuleSet.model_validate_json(row[0]), owners)
+    return [aggregate(store, conn, RuleSet.model_validate_json(row[0]), owners) for row in rows]
 
 
 def add_validation_routes(app, router, store: BusinessStore, admin, role, ingestion):

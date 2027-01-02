@@ -129,3 +129,102 @@ def test_session_checks_backup_and_revoked_access(enabled, backend, monkeypatch)
     backend.cookies.clear()
     backend.cookies.set("specferry_session", "invalid")
     assert backend.post(session, headers=HEADERS).status_code == 401
+
+
+def test_reference_team_rotation_and_capture_interruption(enabled, backend, database):
+    backend.base_url = "https://testserver"
+    backend.headers.pop("Authorization")
+    headers = HEADERS | {"X-Impact-Access":"reference","X-Impact-Session":"remember"}
+    base = "/v3/console/"
+    result = backend.post(CREATE,headers=headers,json=FORM)
+    owner = result.json()
+    assert owner["session"] and not {"admin","ingest","report"} & owner.keys()
+    tenant = "/v3/tenants/"+owner["tenant_id"]
+    service = owner["service_id"]
+    directory = tenant+"/customers"
+    assert backend.get(directory,headers=headers).is_success
+    assert backend.get(directory).status_code == 401
+    assert backend.get(directory,headers=headers|{"Sec-Fetch-Site":"cross-site"}).status_code == 403
+    assert backend.get("/v3/tenants/other/customers",headers=headers).status_code == 401
+    assert backend.get("/v2/services/"+service+"/impact-reports",headers=headers).is_success
+    rotate = base+"rotate-ingestion"
+    old = backend.post(rotate,headers=headers,json=FORM).json()["ingest"]
+    new = backend.post(rotate,headers=headers,json=FORM).json()["ingest"]
+    assert backend.post(base+"session",headers=headers).json()==owner
+    store = EvidenceStore(*database)
+    assert not store.matches_service_credential(service,"ingest",workspaces._digest(old))
+    assert store.matches_service_credential(service,"ingest",workspaces._digest(new))
+    with store._connection() as conn:
+        store._execute(conn,"INSERT INTO console_limits VALUES (?,?,2400)",
+                       ("capture:"+owner["tenant_id"],int(workspaces.time())+120))
+    blocked = backend.post("/v1/services/"+service+"/telemetry",headers=auth(new),json={"events":[]})
+    assert blocked.status_code==429 and 0<int(blocked.headers["retry-after"])<=120
+    budget = backend.get(tenant+"/runtime/capture-budget",params={"service_id":service},headers=headers).json()
+    assert budget["coverage"]=="unknown" and budget["daily"]["remaining"]==0 and budget["rejected_batches"]==1
+    invite = backend.post(base+"invitations",headers=headers,json={"member":"alex"}).json()
+    owner_cookie = backend.cookies.get("specferry_ref")
+    backend.cookies.clear()
+    member = FORM|{"member":"alex","password":"private team password","invitation":invite["invitation"]}
+    assert backend.post(base+"member-login",headers=headers,json=member).json()["role"]=="reader"
+    assert backend.post(base+"member-login",headers=headers,json=member).status_code==401
+    assert backend.get(directory,headers=headers).is_success
+    assert backend.post(rotate,headers=headers,json=FORM).status_code==403
+    assert backend.post(directory,headers=headers,json={}).status_code!=200
+    reader_cookie = backend.cookies.get("specferry_ref")
+    backend.cookies.clear()
+    backend.cookies.set("specferry_ref",owner_cookie)
+    assert backend.delete(base+"members/alex",headers=headers).status_code==204
+    backend.cookies.clear()
+    backend.cookies.set("specferry_ref",reader_cookie)
+    assert backend.get(directory,headers=headers).status_code==401
+    assert backend.post(LOGIN,headers=headers,json=FORM).json()==owner
+
+
+def test_authenticator_replay_and_single_use_recovery(enabled,backend,monkeypatch):
+    from base64 import b32decode
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.twofactor.totp import TOTP
+
+    backend.base_url="https://testserver"
+    backend.headers.pop("Authorization")
+    headers=HEADERS|{"X-Impact-Access":"reference"}
+    assert backend.post(CREATE,headers=headers,json=FORM).is_success
+    base="/v3/console/"
+    challenge=backend.post(base+"mfa/start",headers=headers).json()
+    clock=int(workspaces.time())
+    monkeypatch.setattr(workspaces,"time",lambda:clock)
+    generator=TOTP(b32decode(challenge["secret"]),6,hashes.SHA1(),30)
+    body=dict(password=FORM["password"],challenge=challenge["challenge"],code=generator.generate(clock).decode())
+    response=backend.post(base+"mfa/confirm",headers=headers,json=body)
+    assert response.is_success
+    recovery=response.json()["recovery"]
+    assert backend.post(base+"logout",headers=headers).status_code==204
+    for hdr in (HEADERS,headers):
+        assert backend.post(LOGIN,headers=hdr,json=FORM).status_code==401
+    assert backend.post(LOGIN,headers=headers,json=FORM|{"code":body["code"]}).status_code==401
+    clock+=30
+    proof=FORM|{"code":generator.generate(clock).decode()}
+    assert backend.post(LOGIN,headers=headers,json=proof).json()["mfa"]
+    assert backend.post(LOGIN,headers=headers,json=proof).status_code==401
+    assert not backend.post(LOGIN,headers=headers,json=FORM|{"code":recovery}).json()["mfa"]
+    assert backend.post(LOGIN,headers=headers,json=FORM|{"code":recovery}).status_code==401
+
+
+def test_retire_one_workspace_and_keep_another(enabled,backend,database):
+    from impact.retirement import retire
+    backend.headers.pop("Authorization")
+    headers=HEADERS|{"X-Impact-Access":"reference"}
+    first=backend.post(CREATE,headers=headers,json=FORM).json()
+    other=FORM|{"handle":"other-workspace"}
+    second=backend.post(CREATE,headers=headers,json=other).json()
+    store=EvidenceStore(*database)
+    args=store,first["tenant_id"],first["service_id"],first["workspace"]
+    with pytest.raises(ValueError):
+        retire(store,first["tenant_id"],second["service_id"],first["workspace"],apply=True)
+    before=retire(*args)
+    assert before["rows"]["evidence"]>0 and not before["applied"]
+    assert retire(*args,apply=True)["rows"]==before["rows"]
+    assert backend.post(LOGIN,headers=headers,json=FORM).status_code==401
+    assert backend.post(LOGIN,headers=headers,json=other).is_success
+    after=retire(store,second["tenant_id"],second["service_id"],second["workspace"])
+    assert after["rows"]["evidence"]==before["rows"]["evidence"]

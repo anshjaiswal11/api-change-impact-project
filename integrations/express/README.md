@@ -43,3 +43,20 @@ Optional `review` accepts a trusted, server-approved rule bundle downloaded for 
 Call `await sf.close()` after draining HTTP on shutdown. Use `await sf.flush()` to force delivery. Serverless hosts should pass `waitUntil` from their runtime. `sf.stats()` exposes queue, capture, identity, dropped and delivery counts. Delivery batches up to 100 observations with a one-second coalescing window. Bounded retries reuse IDs. The queue is in memory. Monitor drops and reduce sampling under load.
 
 Discovery covers **served** templates, including parameterized paths and directly mounted Express routers registered after installation. Regex, wildcard, array and unrecognized nested mounts can appear as unsupported. Requests terminated before routing can appear unmatched. Native HTTP has no automatic exception or upstream tracking. Use the dashboard's observed OpenAPI draft as a starting point, never as proof of a complete contract.
+
+## Collect approved field presence alongside traffic
+
+Use a single monitor on a persistent Express server. Supply service and ingestion credentials and a private identity key through server environment variables. Install the monitor before authentication and routes. Resolve the account from authenticated state and install the JSON parser before the handler.
+
+```js
+const sf = monitor(app, {
+  accountId: req => req.user?.accountId == null ? undefined : String(req.user.accountId),
+  flushIntervalMs: 90000,
+  fields: {
+    method: 'POST', path: '/orders', status: 200,
+    requestFields: ['/carrier'], responseFields: ['/tracking_code']
+  }
+})
+```
+
+Replace an earlier monitor call. Avoid stacking standalone middleware. The combined path supports one approved Express JSON operation and uses the same identity for runtime, approved fields and optional validation. Each stream batches up to 100 observations. The coalescing interval accepts 100 through 120000 milliseconds and defaults to 1000. A long Retry-After pauses delivery and reports drops in stats. Serverless functions need a short interval and a lifetime hook. Watch the dashboard budget and the collector's local drops. The pilot quota is shared across streams.

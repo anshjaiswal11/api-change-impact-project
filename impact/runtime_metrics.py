@@ -1,9 +1,9 @@
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
+from itertools import accumulate
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta
 from decimal import Decimal
 from math import ceil
-from statistics import fmean
 
 from .business_store import BusinessLimit
 from .runtime_models import Anomaly, Group, Objectives, Policy, Scope, SECONDS, Window
@@ -30,27 +30,33 @@ def group_samples(samples: list[Sample], group: Group) -> dict[str, list[Sample]
 
 
 def metrics(samples: list[Sample], start: datetime, end: datetime, minimum: int) -> dict:
-    size = len(samples)
-    latencies = sorted(row.duration for row in samples)
-    statuses = Counter(row.status for row in samples if row.status is not None)
+    statuses, errors, histogram = Counter(), Counter(), Counter()
+    for row in samples:
+        histogram[row.duration] += row.weight
+        errors[row.error] += row.weight
+        if row.status is not None:
+            statuses[row.status] += row.weight
+    latencies = sorted(histogram)
+    cumulative = [0, *accumulate(histogram[t] for t in latencies)]
+    size = cumulative[-1]
     failures = [row for row in samples if row.failed]
-    errors = Counter(row.error for row in samples)
+    failed = sum(row.weight for row in failures)
     clients = sum(count for status, count in statuses.items() if 400 <= status < 500)
     servers = sum(count for status, count in statuses.items() if status >= 500)
     rates = {name: count / size if size else None for name, count in (
-        ("success_rate", size - len(failures)), ("error_rate", len(failures)),
+        ("success_rate", size - failed), ("error_rate", failed),
         ("rate_4xx", clients), ("rate_5xx", servers),
     )}
-    distribution = {f"p{p}_ms": latencies[ceil(p * size / 100) - 1] if size else None for p in (50, 90, 95, 99)}
+    distribution = {f"p{p}_ms": latencies[bisect_left(cumulative, ceil(p * size / 100)) - 1] if size else None for p in (50, 90, 95, 99)}
     return {
-        "start": start, "end": end, "requests": size, "successful": size - len(failures), "failed": len(failures),
+        "start": start, "end": end, "requests": size, "successful": size - failed, "failed": failed,
         "status_codes": dict(statuses), "timeouts": errors["timeout"], "connection_failures": errors["connection"],
         "application_errors": errors["application"], "errors_4xx": clients, "errors_5xx": servers, **rates,
         "latency_distribution": [
-            {"upper_ms": high, "requests": bisect_right(latencies, high) - bisect_right(latencies, low)}
+            {"upper_ms": high, "requests": cumulative[bisect_right(latencies, high)] - cumulative[bisect_right(latencies, low)]}
             for low, high in zip((-1, 50, 100, 250, 500, 1000), (50, 100, 250, 500, 1000, 2500))
-        ] + [{"upper_ms": None, "requests": size - bisect_right(latencies, 2500)}],
-        "average_ms": fmean(latencies) if size else None, "min_ms": latencies[0] if size else None,
+        ] + [{"upper_ms": None, "requests": size - cumulative[bisect_right(latencies, 2500)]}],
+        "average_ms": sum(r.total_ms if r.total_ms is not None else r.duration for r in samples)/size if size else None, "min_ms": min((r.fastest if r.fastest is not None else r.duration for r in samples), default=None),
         "max_ms": latencies[-1] if size else None, **distribution,
         "unique_consumers": len({s.consumer for s in samples if s.consumer}),
         "unique_customers": len({s.customer for s in samples if s.customer}),
@@ -61,9 +67,9 @@ def metrics(samples: list[Sample], start: datetime, end: datetime, minimum: int)
         "last_failure_at": max((s.at for s in failures), default=None),
         "coverage": {
             "sufficient_samples": size >= minimum, "minimum_samples": minimum,
-            "identified": sum(s.consumer is not None for s in samples),
-            "mapped": sum(s.customer is not None for s in samples),
-            "first_at": min((s.at for s in samples), default=None), "last_at": max((s.at for s in samples), default=None),
+            "identified": sum(s.weight for s in samples if s.consumer is not None),
+            "mapped": sum(s.weight for s in samples if s.customer is not None),
+            "first_at": min((s.first or s.at for s in samples), default=None), "last_at": max((s.at for s in samples), default=None),
             "min_sample_rate": min((s.sampling for s in samples), default=None),
             "max_sample_rate": max((s.sampling for s in samples), default=None),
         },
@@ -157,23 +163,32 @@ def detect(before: list[Sample], after: list[Sample], end: datetime, policy: Pol
         if len(findings) > 500:
             raise BusinessLimit("Narrow the scope or increase thresholds before evaluating over 500 anomalies.")
 
-    durations = sorted(s.duration for s in after)
-    total_failed = sum(s.failed for s in after)
+    def distribution(rows):
+        totals = Counter()
+        for row in rows:
+            totals[row.duration] += row.weight
+        times = sorted(totals)
+        return times, [0, *accumulate(totals[t] for t in times)]
+
+    durations, cumulative = distribution(after)
+    total_failed = sum(s.weight for s in after if s.failed)
     for group in ("service", "endpoint", "version", "consumer", "customer"):
         older, newer = group_samples(before, group), group_samples(after, group)
         for subject in sorted(older.keys() | newer.keys()):
             prior, recent = older.get(subject, []), newer.get(subject, [])
-            enough = len(recent) >= policy.min_samples
-            history = len(prior) >= policy.min_samples
+            new_size = sum(row.weight for row in recent)
+            old_size = sum(row.weight for row in prior)
+            enough = new_size >= policy.min_samples
+            history = old_size >= policy.min_samples
             if not enough and not history:
                 continue
             current = metrics(recent, start, end, policy.min_samples)
             baseline = metrics(prior, start - span, start, policy.min_samples)
             if history and comparable_sampling(current, baseline):
-                difference = len(recent) - len(prior)
-                if abs(difference) >= policy.traffic_change * len(prior):
+                difference = new_size - old_size
+                if abs(difference) >= policy.traffic_change * old_size:
                     direction = 1 if difference > 0 else -1
-                    flag(group, subject, "requests", current, baseline, len(prior) * (1 + direction * policy.traffic_change))
+                    flag(group, subject, "requests", current, baseline, old_size * (1 + direction * policy.traffic_change))
             if not enough:
                 continue
             if history:
@@ -183,17 +198,17 @@ def detect(before: list[Sample], after: list[Sample], end: datetime, policy: Pol
                                  else max(1, value * (1 + policy.latency_increase)))
                     if current[metric] >= threshold:
                         flag(group, subject, metric, current, baseline, threshold)
-            if group in ("consumer", "customer") and len(after) - len(recent) >= policy.min_samples:
+            if group in ("consumer", "customer") and cumulative[-1] - new_size >= policy.min_samples:
                 # Compare with other requests in the same window, excluding this cohort.
-                count = len(after) - len(recent)
-                cohort = sorted(s.duration for s in recent)
+                count = cumulative[-1] - new_size
+                cohort, excluded = distribution(recent)
                 # Rank in the service distribution minus rank in the excluded cohort.
                 rank = ceil(0.95 * count)
                 lo, hi = 0, len(durations) - 1
                 while lo < hi:
                     mid = (lo + hi) // 2
                     value = durations[mid]
-                    if bisect_right(durations, value) - bisect_right(cohort, value) < rank:
+                    if cumulative[bisect_right(durations, value)] - excluded[bisect_right(cohort, value)] < rank:
                         lo = mid + 1
                     else:
                         hi = mid

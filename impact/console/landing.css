@@ -236,3 +236,9 @@ body:has(dialog[open]){overflow:hidden}
   .account #resumeLink{font-size:12px;padding-inline:6px}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+
+.hero .actions{flex-wrap:wrap;gap:var(--unit)}
+.hero .actions .btn{font-size:var(--label);padding-inline:var(--s2)}
+.hero .intro{width:49%}
+@media(max-width:1250px){.hero .actions{align-items:flex-start;flex-direction:column}}
+@media(max-width:760px){.hero .intro{width:100%}.hero .actions{align-items:stretch}}

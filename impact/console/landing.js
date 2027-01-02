@@ -38,6 +38,8 @@ const signupLinks=document.querySelectorAll('[data-signup]');
 
 function setMode(signup){
   creating=signup;
+  get('codeEntry').hidden=signup;
+  get('otp').value='';
   get('accountTitle').textContent=signup?'Create your workspace':'Welcome back';
   get('accountIntro').textContent=signup?'Start free with a workspace name and password. Connect your API when you’re ready.':
     'Sign in with your workspace name to open your dashboard.';
@@ -78,7 +80,8 @@ form.onsubmit=async event=>{
   get('accessError').textContent='';
   dialog.querySelectorAll('button,input').forEach(el=>el.disabled=true);
   try{
-    await authenticate(get('handle').value.trim().toLowerCase(),get('password').value,creating,false,get('remember').checked);
+    await authenticate(get('handle').value.trim().toLowerCase(),get('password').value,creating,false,get('remember').checked,get('otp').value.trim());
+    get('otp').value='';
     form.reset();
     location.assign('/app#workspace');
   }catch(error){

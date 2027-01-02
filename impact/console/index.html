@@ -22,8 +22,15 @@
 <form id="auth" method="post" hidden>
 <label for="handle">Workspace name</label>
 <input id="handle" name="username" required autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="e.g. atlas-team" minlength="3" maxlength="40" pattern="[A-Za-z0-9][A-Za-z0-9_\-]{2,39}" title="Use 3–40 letters, numbers, hyphens or underscores. Start with a letter or number.">
+<details id="teamEntry" hidden><summary>Sign in as a team member</summary>
+<label for="member">Member name</label><input id="member" maxlength="40" autocomplete="off">
+<label for="invitation">Invitation code (first use only)</label><input id="invitation" type="password" autocomplete="off">
+<p>Choose a personal password below when joining.</p></details>
 <label for="password">Password</label>
 <div class="password"><input id="password" name="password" required type="password" autocomplete="new-password" placeholder="At least 12 characters" minlength="12" maxlength="128"><button type="button" id="reveal">Show</button></div>
+    <details id="codeEntry" hidden><summary>Use an authenticator or recovery code</summary>
+    <input id="otp" type="password" maxlength="64" autocomplete="one-time-code" aria-label="Authenticator or one-time recovery code">
+    <small>Recovery disables the lost authenticator. Set it up again in Settings.</small></details>
 <label id="demoChoice"><input id="demo" type="checkbox"><span>Start with sample data<small id="demoHint">Leave unchecked to connect your API and GitHub.</small></span></label>
 <label class="remember"><input type="checkbox" id="remember"> Keep me signed in for 7 days on this device</label>
 <button id="enter" class="primary" type="submit">Create workspace →</button>
@@ -31,7 +38,7 @@
 </form>
 <div id="drop"><input type="file" id="credentials" accept=".json" disabled>
 <button id="pick" type="button" disabled>Loading console…</button></div>
-<p class="small" id="privacy">Use a password manager. You can also save a private workspace file after signing in.</p>
+<p class="small" id="privacy">Use a password manager. Invited teammates can sign in with their own credentials.</p>
 <div id="loginError" role="alert"></div><div id="progress" role="status" hidden></div>
 </div>
 <div class="art" aria-hidden="true"><div class="art-top">Orders API &nbsp; / &nbsp; Release review</div>

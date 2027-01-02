@@ -37,10 +37,10 @@
     <picture><source media="(max-width: 650px)" srcset="/console/ferry780.webp"><img src="/console/ferry1600.webp" fetchpriority="high" width="1536" height="1024" alt=""></picture>
     <div class="wrap"><div class="intro">
       <p class="eyebrow"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3v12m0 0a3 3 0 1 0 0 6 3 3 0 1 0 0-6ZM19 9a3 3 0 1 0 0-6 3 3 0 1 0 0 6Zm0 0c0 7-11 2-11 9"/></svg> API change intelligence</p>
-      <h1 id="promise">Ship API changes<br><em>with confidence.</em></h1>
-      <p class="lead">SpecFerry shows which customers an API change could affect. Connect your API and GitHub to review changes before you merge and track errors after release.</p>
-      <div class="actions"><a class="btn blue" data-signup href="/app#signup">Get started free <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
-      <a class="btn outline" href="/app#demo"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4.8Q6 3 7.6 4l12 7q1.6 1 0 2l-12 7Q6 21 6 19.2Z"/></svg> Explore demo</a></div>
+      <h1 id="promise">Which partners<br>need to act <em>before<br>you merge?</em></h1>
+      <p class="lead">Test a proposed rule against recent partner requests. Assign migrations and check whether orders still complete after release.</p>
+      <div class="actions"><a class="btn blue" href="/app#shipping">Try a shipping API change <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
+      <a class="btn outline" href="/app#setup=openapi"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4.8Q6 3 7.6 4l12 7q1.6 1 0 2l-12 7Q6 21 6 19.2Z"/></svg> Review my last API change</a></div>
     </div>
     <a href="#product" class="hero-sample">
       <span class="sample-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#Github"/></svg></span>
@@ -146,11 +146,15 @@
     <input id="handle" name="username" required autocomplete="username" autocapitalize="none" spellcheck="false" minlength="3" maxlength="40" pattern="[A-Za-z0-9][A-Za-z0-9_\-]{2,39}" placeholder="e.g. atlas-team" title="Use 3–40 letters, numbers, hyphens or underscores. Start with a letter or number.">
     <label for="password">Password</label>
     <div class="pass"><input id="password" name="password" required type="password" autocomplete="new-password" minlength="12" maxlength="128" placeholder="At least 12 characters"><button id="show" type="button">Show</button></div>
+    <details id="codeEntry" hidden><summary>Use an authenticator or recovery code</summary>
+    <input id="otp" type="password" maxlength="64" autocomplete="one-time-code" aria-label="Authenticator or one-time recovery code">
+    <small>Recovery disables the lost authenticator. Set it up again in Settings.</small></details>
     <label class="stay"><input id="remember" type="checkbox">Keep me signed in for 7 days on this device</label>
     <p id="accessError" role="alert"></p>
     <button class="btn blue" id="submitAccount" type="submit">Create workspace →</button>
     <div class="switch"><span id="ask">Already have a workspace?</span> <button type="button" id="switch">Sign in</button></div>
   </form>
+  <a href="/app#login">Join with a team invitation</a>
   <a href="/app#connect" id="backup">Open a workspace file</a>
 </dialog>
 </body>

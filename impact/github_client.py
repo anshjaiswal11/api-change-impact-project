@@ -33,6 +33,8 @@ def _request(path: str, token: str = "", *, method="GET", data=None) -> dict:
                 raise HTTPException(422, "GitHub could not find the repository, open PR or JSON path. Check app access.")
             if result.is_success:
                 content = result.json()
+                if isinstance(content, list) and "/comments?" in path and method=="GET":
+                    return content
                 if isinstance(content, dict) and "error" not in content:
                     return content
     except (ValueError, httpx2.HTTPError):
@@ -144,6 +146,18 @@ class Repository:
             return spec
         except (KeyError, ValueError, RecursionError):
             raise HTTPException(422, "Choose a bundled OpenAPI JSON file up to 1 MB.") from None
+
+    def advisory(self, pull: int, app_id: int):
+        # Recover a successful POST whose response was lost. Never edit a user's comment.
+        for page in range(1,11):
+            rows = self.request(f"/issues/{pull}/comments?per_page=100&page={page}")
+            for row in rows:
+                if ((row.get("performed_via_github_app") or {}).get("id") == app_id
+                        and (row.get("body") or "").startswith("<!-- impact-github-app-v1 -->")):
+                    return row["id"]
+            if len(rows) < 100:
+                return None
+        raise HTTPException(409,"Comment reconciliation exceeded the scan limit.")
 
     def publish(self, pull: int, comment_id: int | None, body: str) -> int:
         path = f"/issues/comments/{comment_id}" if comment_id else f"/issues/{pull}/comments"

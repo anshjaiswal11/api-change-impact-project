@@ -32,11 +32,11 @@ def _problem(key, rows, previous, successes, totals, prior_totals, minimum):
     accounts = sorted({r.customer for r in rows if r.customer})
     return dict(operation=operation, api_version=version, category=cause, status_code=status,
                 fingerprint=fingerprint, exception=rows[0].diagnostics.exception if fingerprint else None,
-                failures=len(rows), previous_failures=previous[key], requests=current_n, previous_requests=prior_n,
-                first_seen=min(r.at for r in rows), last_seen=max(r.at for r in rows),
+                failures=sum(r.weight for r in rows), previous_failures=previous[key], requests=current_n, previous_requests=prior_n,
+                first_seen=min(r.first or r.at for r in rows), last_seen=max(r.at for r in rows),
                 absent_from_previous_window=not previous[key] if prior_n >= minimum else None,
                 consumers_with_later_success=followed, consumers_without_later_success=len(latest) - followed,
-                unattributed_failures=sum(not r.consumer for r in rows),
+                unattributed_failures=sum(r.weight for r in rows if not r.consumer),
                 affected_accounts=len(accounts), accounts=accounts[:20])
 
 
@@ -84,15 +84,24 @@ def _dependency_rows(samples: list[Sample], minimum: int) -> list[dict]:
 def _samples(session: RuntimeSession, query: MetricsQuery, end: datetime):
     span = timedelta(seconds=SECONDS[query.window])
     start = end - span
-    samples = session.samples(start - span, end, query, diagnostics=True)
+    samples = None
+    if isinstance(query, IssueQuery) and not any((query.path_template,query.method,query.api_version,query.consumer_id,query.customer_id)):
+        from .rollups import compressed
+        samples, _ = compressed(session,start-span,end,issues=True)
+    if samples is None:
+        samples = session.samples(start - span, end, query, diagnostics=True)
     before, after = windows(samples, end, query.window)
     return before, after, start
 
 
 def _problems(before, after, minimum, query: MetricsQuery, start: datetime, end: datetime):
-    previous = Counter(_group(r) for r in before if r.failed)
-    totals = Counter((r.endpoint, r.version) for r in after)
-    prior_totals = Counter((r.endpoint, r.version) for r in before)
+    previous, totals, prior_totals = Counter(), Counter(), Counter()
+    for r in before:
+        prior_totals[r.endpoint,r.version] += r.weight
+        if r.failed:
+            previous[_group(r)] += r.weight
+    for r in after:
+        totals[r.endpoint,r.version] += r.weight
     failures, successes = defaultdict(list), {}
     for row in after:
         if row.failed:
@@ -101,7 +110,7 @@ def _problems(before, after, minimum, query: MetricsQuery, start: datetime, end:
             successes[_scope(row)] = max(row.at, successes.get(_scope(row), row.at))
     if len(failures) > 10000:
         raise BusinessLimit("Narrow the query to 10,000 failure groups or fewer.")
-    issues = sorted(failures, key=lambda k: (-len(failures[k]), str(k)))
+    issues = sorted(failures, key=lambda k: (-sum(r.weight for r in failures[k]), str(k)))
     page = slice(query.offset, query.offset + query.limit)
     if not isinstance(query, IssueQuery):
         return [_problem(k, failures[k], previous, successes, totals, prior_totals, minimum)
@@ -136,9 +145,9 @@ def _problems(before, after, minimum, query: MetricsQuery, start: datetime, end:
         buckets = [0] * 10
         upstream = Counter()
         for row in failures[key]:
-            buckets[min(9, int(10 * ((row.at - start) / (end - start))))] += 1
+            buckets[min(9, int(10 * ((row.at - start) / (end - start))))] += row.weight
             if row.diagnostics and row.diagnostics.tracking:
-                upstream.update({c.alias for c in row.diagnostics.dependencies if c.error or (c.status_code or 0) >= 400})
+                upstream.update({c.alias:row.weight for c in row.diagnostics.dependencies if c.error or (c.status_code or 0) >= 400})
         result.append(dict(item, occurrences=buckets, upstream_failures=[
             {"alias": alias, "requests": count} for alias, count in upstream.most_common(5)]))
     return result, len(matches)
@@ -148,7 +157,7 @@ def issue_inbox(session: RuntimeSession, query: IssueQuery, end: datetime) -> di
     before, after, start = _samples(session, query, end)
     items, total = _problems(before, after, session.policy.min_samples, query, start, end)
     stop = query.offset + query.limit
-    return dict(items=items, total=total, start=start, end=end, requests=len(after),
+    return dict(items=items, total=total, start=start, end=end, requests=sum(r.weight for r in after),
                 next_offset=stop if stop < total else None)
 
 

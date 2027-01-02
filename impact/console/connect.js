@@ -51,20 +51,17 @@ export function snippet(stack,[method,path,status],field,requestField) {
   const fields=quote(field?[field]:[]);
   const request=quote(requestField?[requestField]:[]);
   const op=quote(method)+', '+quote(path);
-  if (stack==='express') return `// npm install @vercel/functions
-// Set API_IMPACT_SERVICE_ID=${serviceId}
-// Keep API_IMPACT_INGEST_TOKEN and a random, stable API_IMPACT_IDENTITY_KEY in server secrets.
-const { observeInteractionJson, observeRuntime } = require('./express/apiImpact.js');
-const route = {
+  if (stack==='express') return `// npm install ${location.origin}/console/specferry-node.tgz
+// Replace any earlier monitor call and remove route-level capture middleware.
+const {monitor} = require('@specferry/node');
+const collector = monitor(app, {
+  flushIntervalMs: 90000, // Persistent server. Call collector.close() on shutdown.
   impactUrl: ${quote(location.origin)}, environment: 'production',
-  method: ${quote(method)}, path: ${quote(path)},
-  accountId: req => req.user?.accountId == null ? undefined : String(req.user.accountId)
-};
-// In your existing authenticated route, before your handler
-app.${method.toLowerCase()}(${quote(path.replace(/\{(\w+)\}/g,':$1'))}, authenticate,
-  observeRuntime(route),
-  observeInteractionJson({ ...route, status: ${status}, responseFields: ${fields}${requestField?', requestFields: '+request:''} }),
-  handler);`;
+  accountId: req => req.user?.accountId == null ? undefined : String(req.user.accountId),
+  fields: {method: ${quote(method)}, path: ${quote(path)}, status: ${status},
+    responseFields: ${fields}${requestField?', requestFields: '+request:''}}
+});
+// Keep your existing authentication, JSON parser and route handlers below.`;
   return `# python -m pip install ./collector
 import os
 from contextlib import asynccontextmanager
@@ -252,8 +249,8 @@ export function connector({call,esc,action,tag,card,heading,results,notify,load,
       <div class="row"><p>${counts?.interactions?'Observed '+count(counts.observed_consumers,'consumer')+' across this service. Rerun to include new evidence.':'A contract comparison alone cannot show who received a field. Install the collector and call an authenticated route.'}</p>
       </div>
       <details id="install"><summary>Set up FastAPI or Express</summary>
-      <div class="stack"><div><a href="/console/collectors.zip" download>1. Download the collector kit ↓</a>
-      <p>Unzip in your API project. Set <code>API_IMPACT_INGEST_TOKEN</code> in the server’s secret manager. Keep it out of Git.</p>
+      <div class="stack"><div><a href="/console/collectors.zip" download>Python collector kit ↓</a>
+      <p>For Express, install the npm package in step 2. For FastAPI, unzip the kit. Set <code>API_IMPACT_INGEST_TOKEN</code> in the server’s secret manager. Keep it out of Git.</p>
       ${action('Copy ingestion key','copy')}</div>
       <div class="two"><label>2. Framework<select id="framework"><option value="fastapi">FastAPI</option><option value="express">Express</option></select></label>
       <label>Response to monitor<select id="route">${routes.map(([m,p,s],i)=>`<option value="${i}">${esc(m+' '+p+' · '+s)}</option>`).join('')}</select></label></div>

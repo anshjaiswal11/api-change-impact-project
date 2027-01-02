@@ -1,5 +1,7 @@
 # SpecFerry · API Change Impact
 
+This checkout includes a free [supervised release-review pilot](docs/production-review.md). Open `/app#shipping` locally to compare two carrier limits without signing in. Review the revision 12 migration, worker, access changes and test results before deployment.
+
 The [homepage](https://api-impact-console.vercel.app/) explains change impact with a sample report. [Explore the demo](https://api-impact-console.vercel.app/app) without credentials or [choose an integration](https://api-impact-console.vercel.app/#integrations). Use the [separate staging environment](https://api-change-impact-staging.vercel.app/) for test data.
 
 The dashboard is at `/app`. Link to `/app#login`, `/app#signup` or `/app#setup=` followed by `node`, `fastapi`, `github` or `openapi`. Setup links open the live API view after authentication. The legacy file launcher and private report links at `/#connect` and `/#review=…` still work. Enable `API_IMPACT_SELF_SERVICE=1` for workspace creation. File-only deployments still require an existing workspace file.

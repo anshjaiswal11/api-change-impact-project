@@ -103,7 +103,7 @@ def test_console_assets_and_timeline(api):
     index = api.get("/")
     assert index.status_code == 200 and "workspace" in index.text
     assert "frame-ancestors 'none'" in index.headers["content-security-policy"]
-    assert "Ship API changes" in index.text and 'href="/app"' in index.text
+    assert "Which partners" in index.text and 'href="/app#shipping"' in index.text and 'href="/app"' in index.text
     assert '<dialog id="accountDialog"' in index.text and 'id="homeAuth"' in index.text
     assert "Sign up" in index.text and "Sign in" in index.text
     for route in ("node", "fastapi", "github", "openapi"):
@@ -294,6 +294,19 @@ def test_ingestion_quota_and_long_objective_window(api, database, monkeypatch):
     result = send(api, [event()])
     assert result.status_code == 429 and result.headers["retry-after"] == "60"
     budget = call(api, "/slo/error-budget")
+    from impact.rollups import rebuild
+    for built in [False,True]:
+        if built:
+            assert rebuild(store,"orders","production")
+        dashboard = call(api,"/dashboard",window="24h")
+        observed = dashboard["service"]["items"][0]["observed"]
+        assert observed["requests"] == 100001 and observed["failed"] == 10
+        assert sum(p["requests"] for p in dashboard["timeline"]) == 100001
+        assert 95001 <= observed["p95_ms"] <= 95101
+        assert bool(dashboard["rollup"]["through"]) == built
+    issues = call(api,"/issues",window="24h")
+    assert issues["requests"] == 100001 and issues["items"][0]["failures"] == 10
+    assert sum(issues["items"][0]["occurrences"]) == 10
     assert budget["observed"]["p95_ms"] == 95001
     assert budget["observed"]["requests"] == 100001 and budget["observed"]["failed"] == 10
     assert call(api, "/evaluate", "POST")["health"]["score"] is None
@@ -371,3 +384,100 @@ def test_scheduler_and_deployment_hook(monkeypatch, capsys):
     assert f"/deliveries/{identifier}/retry" in calls[-2][1]
     assert calls[-1][2]["deployment_id"] == "1234" and calls[-1][2]["commit_sha"] == "a" * 40
     assert ADMIN not in capsys.readouterr().out
+
+
+@pytest.mark.skipif(__import__("os").getenv("RUN_REVIEW_LOAD") != "1", reason="opt-in 48h fixture")
+@pytest.mark.parametrize("rate", [1, 10])
+def test_review_capacity(api, database, monkeypatch, rate):
+    from impact import runtime_api
+    from impact.rollups import rebuild
+    from impact.store import EvidenceStore
+
+    store = EvidenceStore(*database)
+    end = now().replace(minute=0, second=0, microsecond=0)
+    start = end - timedelta(hours=48)
+    monkeypatch.setattr(runtime_api, "utcnow", lambda: end)
+    size = rate * 172800
+    if store.database_url:
+        series = f"WITH series AS (SELECT generate_series(0,{size-1}) AS i)"
+        stamp = f"""to_char(to_timestamp({int(start.timestamp())}+i/{rate}.0) AT TIME ZONE 'UTC',
+                    'YYYY-MM-DD"T"HH24:MI:SS.US')||'+00:00'"""
+    else:
+        series = f"WITH RECURSIVE series(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM series WHERE i<{size-1})"
+        stamp = f"""strftime('%Y-%m-%dT%H:%M:%S',{int(start.timestamp())}+i/{rate},'unixepoch')
+                    ||printf('.%06d+00:00',(i%{rate})*{1000000//rate})"""
+    with store._connection() as conn:
+        conn.execute(f"""{series} INSERT INTO runtime_events
+            (service_id,event_id,environment,observed_at,method,path_template,api_version,consumer_id,
+            status_code,duration_ms,error,sample_rate)
+            SELECT 'orders',CAST(i AS TEXT),'production',{stamp},'GET','/orders','v1','partner',
+                   CASE WHEN i%50=0 THEN 500 ELSE 200 END,15+i%4,NULL,1.0 FROM series""")
+        expected = conn.execute("""SELECT count(*),sum(CASE WHEN status_code=500 THEN 1 ELSE 0 END)
+            FROM runtime_events WHERE observed_at>='""" + (end-timedelta(hours=24)).isoformat(timespec="microseconds") + "'").fetchone()
+    for _ in range(2):
+        rebuild(store, "orders", "production", end)
+
+    def read(_):
+        t = perf_counter()
+        dashboard = call(api, "/dashboard", window="24h")
+        data = dashboard["service"]["items"][0]["observed"]
+        assert (data["requests"],data["failed"]) == tuple(expected) == (size//2,size//100)
+        assert sum(row["requests"] for row in dashboard["timeline"]) == size
+        return perf_counter()-t
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        timings = sorted(pool.map(read, range(20)))
+    print(f"{rate}/s · summary p95 with two readers {timings[18]:.3f}s")
+    assert timings[18] < 2
+
+
+def test_worker_sweeps_active_scopes(api):
+    from impact.worker import sweep
+    assert send(api, [event(age=8000), event(environment="sandbox")]).is_success
+    for _ in range(2):
+        stats = sweep(api.app, prune=True)
+        assert stats["rollup"] == stats["evaluation"] == stats["cleanup"] == 2
+        assert not any("error" in k for k in stats)
+
+
+def test_rollup_late_delivery_replay_and_restore(api, database, tmp_path):
+    import sqlite3
+    from impact.rollups import rebuild
+    from impact.store import EvidenceStore
+    from impact.worker import sweep
+
+    store = EvidenceStore(*database)
+    first, late = event(3*86400), event(3*86400-10)
+    assert send(api,[first]).is_success
+    for _ in range(4):
+        rebuild(store,"orders","production")
+
+    def totals():
+        with store._connection() as conn:
+            return list(conn.execute("SELECT grain,SUM(n) FROM runtime_rollups GROUP BY grain ORDER BY grain"))
+
+    assert totals()==[(60,1),(3600,1)]
+    assert send(api,[late]).json()["inserted"]==1
+    assert send(api,[late]).json()["duplicates"]==1
+    for _ in range(4):
+        rebuild(store,"orders","production")
+    assert totals()==[(60,2),(3600,2)]
+    assert send(api,[event(environment="staging",age=3*86400)]).is_success
+    call(api,"/policy","PUT",body={"retention_days":1})
+    sweep(api.app,prune=True)
+    with store._connection() as conn:
+        def verify(source):
+            assert list(source.execute("SELECT environment FROM runtime_events"))==[("staging",)]
+            assert not source.execute("SELECT 1 FROM runtime_rollups WHERE environment='production'").fetchone()
+        verify(conn)
+        if not store.database_url:
+            backup = tmp_path/"after-cleanup.db"
+            target = sqlite3.connect(backup)
+            try:
+                conn.backup(target)
+            finally:
+                target.close()
+            restored = EvidenceStore(backup)
+            assert restored.schema_ready()
+            with restored._connection() as copy:
+                verify(copy)

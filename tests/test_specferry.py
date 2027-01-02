@@ -249,7 +249,9 @@ def test_local_review_and_export(team):
     )
     assert "1 of 2 baseline-valid requests" in advisory and "50.0%" in advisory
     assert "shop_a" not in advisory and "client_a" not in advisory and "72.00" not in advisory
-    assert saved["predicted"] == ["shop_a"] and saved["comparison"] == ["shop_b"]
+    assert saved["comparison"] == [] and "shop_a" in saved["predicted"]
+    assert saved["evidence_labels"]["shop_b"] == "insufficient_sample"
+    assert saved["coverage"][0]["accounts"]["shop_b"]["evaluated"] == 1
     assert len(report["compatibility_rules"]) == 5
     assert analyze(team, "length", "minimum")["review_counts"]["request_senders"] == 2
     with pytest.raises(ValueError):
@@ -378,6 +380,7 @@ def test_release_versions_comparison_outcomes_and_controls(team):
         baseline_version="v1",
         workflow="label_created",
         comparison_accounts=["shop_b"],
+        comparison_reason="Separate known unaffected integration verified in client test",
     )
     result = ok(team.post(path + "/rollout", headers=auth(READER), json=compare))
     risk = result["cohorts"]["predicted"]
@@ -578,3 +581,45 @@ def test_unsupported_and_busy_body_budgets():
     assert sum(c.unsupported for c in review.pending.values()) == 1
     assert sum(c.sampled_out for c in review.pending.values()) == 1
     assert sum(c.dropped for c in review.pending.values()) == 1
+
+
+def test_partner_evidence_gates_and_multiple_rule_sets():
+    from types import SimpleNamespace as Obj
+    from impact.releases import _assessment
+
+    now = datetime.now(timezone.utc)
+    evidence = Obj(change_id="x", exposure="observed", consumer=Obj(confirmation_freshness="unknown"))
+    partner = Obj(account=Obj(customer_id="partner"), evidence=[evidence],
+                  mappings=[Obj(consumer_id=c) for c in ("first","second")])
+    report = Obj(customers=[partner],calculated_at=now,technical_report=Obj(analysis_status="complete"),
+                 breaking_findings=[Obj(change=Obj(change_id="x",method="POST",path_template="/orders"))])
+    sample = dict(bundle=dict(method="POST",path_template="/orders",bundle_id="new",rules=[dict(change_id="x")],
+                  expires_at=(now+timedelta(hours=1)).isoformat(),sample_rate=1),
+                  consumers={"first":{"baseline_valid":1}},counts=dict(missing_identity=0,dropped=0),
+                  measured_minutes={"first":15,"second":16},last_evaluated={c:now.isoformat() for c in ("first","second")})
+    snapshot = {"validation":sample}
+
+    def label():
+        result = _assessment(report,snapshot)
+        assert result["predicted"]==["partner"] and not result["comparison"]
+        return result["evidence_labels"]["partner"]
+
+    assert label()=="insufficient_sample"
+    sample["consumers"]["first"]["baseline_valid"]=20
+    assert label()=="insufficient_sample"
+    sample["consumers"]["second"]={"baseline_valid":20}
+    assert label()=="clean_sample"
+    report.technical_report.analysis_status="partial"
+    assert label()=="insufficient_sample"
+    report.technical_report.analysis_status="complete"
+    sample["last_evaluated"]["first"]=(now-timedelta(minutes=11)).isoformat()
+    assert label()=="insufficient_sample"
+    sample["last_evaluated"]["first"]=now.isoformat()
+    evidence.consumer.confirmation_freshness="stale"
+    assert label()=="stale_confirmation"
+    old = deepcopy(sample)
+    old["bundle"].update(bundle_id="old",expires_at=now.isoformat())
+    old["consumers"]["first"]["would_fail"]=1
+    snapshot["other_validations"]=[old]
+    assert label()=="would_fail"
+    assert len(_assessment(report,snapshot)["coverage"])==2

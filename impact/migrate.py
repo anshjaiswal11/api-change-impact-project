@@ -316,6 +316,49 @@ MIGRATIONS = (
     ),
     RELEASE_REVIEWS,
     ("ALTER TABLE runtime_events ADD COLUMN diagnostics_json TEXT",),
+    (
+        """CREATE TABLE runtime_rollups (
+            service_id TEXT NOT NULL, environment TEXT NOT NULL, grain INTEGER NOT NULL,
+            bucket TEXT NOT NULL, method TEXT NOT NULL, path_template TEXT NOT NULL, api_version TEXT,
+            consumer_id TEXT, status_code INTEGER, error TEXT, sample_rate DOUBLE PRECISION,
+            latency_band INTEGER, n BIGINT, fastest DOUBLE PRECISION, slowest DOUBLE PRECISION,
+            total_ms DOUBLE PRECISION, first_at TEXT, last_at TEXT
+        )""",
+        "CREATE INDEX rollup_scope ON runtime_rollups(service_id,environment,grain,bucket)",
+        """CREATE TABLE runtime_watermarks (
+            service_id TEXT NOT NULL, environment TEXT NOT NULL, through_at TEXT NOT NULL,
+            PRIMARY KEY(service_id,environment)
+        )""",
+        """CREATE TABLE github_outbox (
+            delivery TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, link_id TEXT NOT NULL,
+            pull_number BIGINT NOT NULL, job_id TEXT NOT NULL, merged INTEGER NOT NULL,
+            state TEXT NOT NULL, attempts INTEGER NOT NULL, available BIGINT NOT NULL,
+            lease TEXT, created BIGINT NOT NULL,
+            FOREIGN KEY(link_id) REFERENCES github_links(link_id) ON DELETE CASCADE
+        )""",
+        """CREATE TABLE console_members (
+            handle TEXT NOT NULL REFERENCES console_workspaces(handle), member TEXT NOT NULL,
+            role TEXT NOT NULL, verifier TEXT, salt TEXT, invitation TEXT, expires BIGINT,
+            PRIMARY KEY(handle,member)
+        )""",
+        """CREATE TABLE console_factors (
+            handle TEXT NOT NULL REFERENCES console_workspaces(handle), member TEXT NOT NULL,
+            seed TEXT NOT NULL, last_step BIGINT NOT NULL, recovery TEXT NOT NULL,
+            PRIMARY KEY(handle,member)
+        )""",
+        """CREATE TABLE console_sessions (
+            digest TEXT PRIMARY KEY, handle TEXT NOT NULL REFERENCES console_workspaces(handle),
+            member TEXT NOT NULL, host TEXT NOT NULL, expires BIGINT NOT NULL,
+            admin_digest TEXT NOT NULL, report_digest TEXT NOT NULL, ingest_digest TEXT NOT NULL
+        )""",
+        "CREATE INDEX console_session_expiry ON console_sessions(expires)",
+        "CREATE INDEX console_session_member ON console_sessions(handle,member)",
+        """CREATE TABLE capture_interruptions (
+            tenant_id TEXT PRIMARY KEY REFERENCES console_workspaces(tenant_id),
+            rejected_at BIGINT NOT NULL, rejected_batches BIGINT NOT NULL
+        )""",
+        "CREATE INDEX github_pending ON github_outbox(state,available)",
+    ),
 )
 
 

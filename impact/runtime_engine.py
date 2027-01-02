@@ -11,6 +11,7 @@ from .runtime_models import (
     Alert, Anomaly, Delivery, Deployment, Incident, IncidentInput, IncidentPatch, MetricsQuery, Scope, SECONDS,
 )
 from .runtime_store import RuntimeSession, Sample
+from .rollups import compressed
 
 
 def budget(session: RuntimeSession, end: datetime) -> dict:
@@ -71,7 +72,10 @@ def incidents_at(session: RuntimeSession, instant: datetime) -> list[Incident]:
 def evaluate(session: RuntimeSession, now: datetime) -> dict:
     policy = session.policy
     span = timedelta(seconds=SECONDS[policy.window])
-    before, after = windows(session.samples(now - 2 * span, now), now, policy.window)
+    samples, _ = compressed(session, now-2*span, now, slots=2)
+    if samples is None:
+        samples = session.samples(now-2*span, now)
+    before, after = windows(samples, now, policy.window)
     pair = comparison(before, after, now - span, now, policy)
     incidents = incidents_at(session, now)
     score = health(pair, policy, len(incidents))
@@ -100,7 +104,7 @@ def evaluate(session: RuntimeSession, now: datetime) -> dict:
         ):
             if breached:
                 record_alert(session, metric, "service", "high", {"observed": value, "threshold": threshold,
-                             "samples": len(after), "window": policy.window}, now)
+                             "samples": sum(s.weight for s in after), "window": policy.window}, now)
     if objectives["exhausted"]:
         record_alert(session, "budget_exhausted", "service", "high", {
             "window": policy.objectives.window, "failed": objectives["observed"]["failed"],
@@ -118,7 +122,9 @@ def deployment_comparison(session: RuntimeSession, deployment: Deployment, end: 
     at = deployment.deployed_at
     # Use the same elapsed duration on each side while a rollout is still recent.
     elapsed = max(timedelta(), min(span, end - at))
-    samples = session.samples(at - 2 * elapsed, at + elapsed)
+    samples, _ = compressed(session, at-2*elapsed, at+elapsed, slots=3)
+    if samples is None:
+        samples = session.samples(at - 2 * elapsed, at + elapsed)
     earlier = [s for s in samples if s.at < at - elapsed]
     before = [s for s in samples if at - elapsed <= s.at < at]
     after = [s for s in samples if s.at >= at]
@@ -283,9 +289,9 @@ def traffic_flow(samples: list[Sample], start: datetime, limit: int = 100) -> di
         if row.at < start:
             continue
         key = (row.customer, row.endpoint)
-        pairs[key] += 1
-        failures[key] += int(row.failed)
-        total += 1
+        pairs[key] += row.weight
+        failures[key] += row.weight * int(row.failed)
+        total += row.weight
     links = [
         {"customer": customer, "endpoint": endpoint, "requests": count, "failed": failures[customer, endpoint]}
         for (customer, endpoint), count in pairs.most_common(limit)
@@ -304,7 +310,7 @@ def timeline(samples: list[Sample], start: datetime, end: datetime, minimum: int
     for index, bucket in enumerate(buckets):
         at = start + step * index
         data = metrics(bucket, at, at + step, minimum)
-        points.append({k: data[k] for k in ("start", "end", "requests", "p95_ms", "failed", "rate_5xx", "coverage")})
+        points.append({k: data[k] for k in ("start", "end", "requests", "p95_ms", "failed", "rate_5xx", "error_rate", "coverage")})
     return points
 
 
@@ -312,6 +318,8 @@ def diagnostics(session: RuntimeSession, query: MetricsQuery, end: datetime,
                 samples: list[Sample] | None = None) -> dict:
     span = timedelta(seconds=SECONDS[query.window])
     start = end - span
+    if samples is None and not any((query.path_template,query.method,query.api_version,query.consumer_id,query.customer_id)):
+        samples, _ = compressed(session,start-span,end,slots=2)
     if samples is None:
         samples = session.samples(start - span, end, query)
     before, after = windows(samples, end, query.window)
@@ -322,9 +330,8 @@ def diagnostics(session: RuntimeSession, query: MetricsQuery, end: datetime,
         def rank(key):
             rows = newer.get(key, [])
             if order == "latency":
-                times = sorted(r.duration for r in rows)
-                return times[(95 * len(times) - 1) // 100] if times else -1
-            return sum(r.failed for r in rows) if order == "failed" else len(rows)
+                return metrics(rows, start, end, 1)["p95_ms"] if rows else -1
+            return sum(r.weight for r in rows if order != "failed" or r.failed)
         keys.sort(key=rank, reverse=True)
     if query.group_by == "service":
         keys = ["service"]

@@ -60,7 +60,11 @@ def console(enabled, monkeypatch, database, specs):
                 state["sha"] = "c"*40
             return {"type": "file", "size": 500, "encoding": "base64",
                     "content": base64.b64encode(json.dumps(spec).encode()).decode()}
+        if "/comments?" in path:
+            return [{"id":888, "body":log[-1][2], "performed_via_github_app":{"id":1234}}] if log else []
         log.append((method, path, data["body"]))
+        if state.pop("lost_response",False):
+            raise TimeoutError
         return {"id": 888}
 
     monkeypatch.setattr(github_client, "_request", github)
@@ -152,3 +156,21 @@ def test_browser_binding_moved_head_and_removal(console):
     assert send(client, EVENT | {"action": "removed", "repositories_removed": [{"id": 42}]},
                 "installation_repositories").json()["revoked"]
     assert send(client, EVENT).json()["ignored"]
+
+def test_worker_resumes_and_reconciles_lost_publish(console,monkeypatch):
+    from impact import github_app
+    client, url, log, state, keys = console
+    authorize(client,url)
+    assert client.post(url+"/connect",json=CONFIG).is_success
+    monkeypatch.setenv("SPECFERRY_EXTERNAL_WORKER","1")
+    assert send(client,EVENT).json()["queued"]
+    assert not log
+    state["lost_response"]=True
+    assert client.app.state.drain_github()==1
+    assert len(log)==1
+    stamp=github_app.time()
+    monkeypatch.setattr(github_app,"time",lambda:stamp+60)
+    assert client.app.state.drain_github()==1
+    assert [item[0] for item in log]==["POST","PATCH"]
+    assert client.get(url).json()["jobs"][0]["state"]=="published"
+    assert send(client,EVENT).json()["duplicate"]

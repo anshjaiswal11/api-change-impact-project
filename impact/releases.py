@@ -57,6 +57,7 @@ class Comparison(StrictModel):
     path_template: Route
     window_minutes: int = Field(default=60, strict=True, ge=1, le=10080)
     workflow: OpaqueId | None = None
+    comparison_reason: str = Field(default="", max_length=240)
     comparison_accounts: list[OpaqueId] = Field(default_factory=list, max_length=100)
     minimum_samples: int = Field(default=20, ge=1, le=100000, strict=True)
 
@@ -144,47 +145,95 @@ def _workflow(session, name):
     return Workflow.model_validate_json(row[0])
 
 
-def _predictions(report, snapshot, operation=None):
-    predicted = set()
+# A clean measurement is never itself a reason to choose a control.
+MIN_EVALUATED = 20
+MIN_SPAN = 15
+MAX_IDLE = timedelta(minutes=10)
+
+
+def _assessment(report, snapshot, operation=None):
     owners = mapping(report)
+    integrations = defaultdict(set)
+    for consumer, account in owners.items():
+        integrations[account].add(consumer)
 
     def matches(method, path):
         return operation is None or operation == (method, path)
 
-    ids = {
-        f.change.change_id for f in report.breaking_findings if matches(f.change.method, f.change.path_template)
-    }
-    confirmed = set()
+    ids = {f.change.change_id for f in report.breaking_findings if matches(f.change.method, f.change.path_template)}
+    exposure, confirmed, stale, violations = set(), set(), set(), set()
     for item in report.customers:
+        account = item.account.customer_id
         for evidence in item.evidence:
             if evidence.change_id not in ids:
                 continue
             if evidence.exposure in {"observed", "confirmed"}:
-                predicted.add(item.account.customer_id)
+                exposure.add(account)
             if evidence.exposure == "confirmed":
-                confirmed.add(item.account.customer_id)
-    validation = snapshot["validation"]
-    controls = set()
-    if validation and matches(validation["bundle"]["method"], validation["bundle"]["path_template"]):
-        # Presence alone does not identify a request that would violate a validation rule.
-        sampled = defaultdict(Counter)
-        for consumer, counts in validation["consumers"].items():
-            if consumer in owners:
-                sampled[owners[consumer]].update({k: v for k, v in counts.items() if k != "by_rule"})
-        checked = {r["change_id"] for r in validation["bundle"]["rules"]}
-        for account, c in sampled.items():
-            if c["would_fail"]:
-                predicted.add(account)
-            elif (
-                ids
-                and ids <= checked
-                and c["baseline_valid"]
-                and not any(c[k] for k in ("preexisting", "unsupported", "skipped_body", "dropped"))
-            ):
-                if account not in confirmed and report.technical_report.analysis_status == "complete":
-                    predicted.discard(account)
-                    controls.add(account)
-    return predicted, controls
+                confirmed.add(account)
+            if evidence.consumer.confirmation_freshness == "stale":
+                stale.add(account)
+    coverage = []
+    qualified = set()
+    # Evaluate bundles independently. A request may have been evaluated in several.
+    for sample in [snapshot.get("validation"), *snapshot.get("other_validations", [])]:
+        if not sample:
+            continue
+        bundle = sample["bundle"]
+        if not matches(bundle["method"], bundle["path_template"]):
+            continue
+        local_ids = {f.change.change_id for f in report.breaking_findings
+                     if (f.change.method, f.change.path_template) == (bundle["method"], bundle["path_template"])}
+        complete = bool(local_ids) and local_ids <= {r["change_id"] for r in bundle["rules"]}
+        complete = complete and report.technical_report.analysis_status == "complete"
+        active = report.calculated_at < datetime.fromisoformat(bundle["expires_at"])
+        interrupted = any(sample["counts"][k] for k in ("missing_identity", "dropped"))
+        rejected = snapshot.get("last_quota_rejection")
+        if rejected and rejected >= int(datetime.fromisoformat(bundle["issued_at"]).timestamp()):
+            interrupted = True
+        rows = {}
+        for account, consumers in integrations.items():
+            counts = Counter()
+            missing = []
+            for consumer in sorted(consumers):
+                c = sample["consumers"].get(consumer, {})
+                counts.update({k:v for k,v in c.items() if k != "by_rule"})
+                last = sample.get("last_evaluated", {}).get(consumer)
+                if (c.get("baseline_valid", 0) < MIN_EVALUATED
+                        or sample.get("measured_minutes", {}).get(consumer, 0) < MIN_SPAN
+                        or not last or report.calculated_at - datetime.fromisoformat(last) > MAX_IDLE
+                        or any(c.get(k) for k in ("preexisting","unsupported","skipped_body","dropped","sampled_out"))):
+                    missing.append(consumer)
+            sufficient = active and complete and not interrupted and not missing and bundle["sample_rate"] == 1
+            if counts["would_fail"]:
+                violations.add(account)
+            elif sufficient:
+                qualified.add(account)
+            rows[account] = dict(evaluated=counts["baseline_valid"], violations=counts["would_fail"],
+                                 skipped=counts["skipped_body"] + counts["unsupported"] + counts["preexisting"],
+                                 sampled_out=counts["sampled_out"], dropped=counts["dropped"],
+                                 missing_integrations=missing, sufficient=sufficient)
+        coverage.append(dict(bundle_id=bundle["bundle_id"], method=bundle["method"],
+                             path_template=bundle["path_template"], accounts=rows,
+                             complete=complete, active=active, interrupted=interrupted))
+    # One clean operation cannot qualify an entire multi-operation release.
+    operations = {(f.change.method, f.change.path_template) for f in report.breaking_findings
+                  if matches(f.change.method, f.change.path_template)}
+    if len(operations)>1:
+        qualified = {a for a in qualified if operations <= {
+            (group["method"],group["path_template"]) for group in coverage if group["accounts"][a]["sufficient"]}}
+    eligible = qualified - confirmed - violations - stale
+    # Keep exposure and every failure visible until there is an explicit release decision.
+    flagged = exposure | confirmed | violations | stale
+    labels = {a: ("would_fail" if a in violations else "confirmed_dependency" if a in confirmed else
+                  "stale_confirmation" if a in stale else "clean_sample" if a in eligible else
+                  "insufficient_sample") for a in integrations}
+    return dict(coverage=coverage, evidence_labels=labels, comparison_eligible=sorted(eligible),
+                field_exposure=sorted(exposure), confirmed_dependencies=sorted(confirmed),
+                stale_confirmations=sorted(stale), measured_violations=sorted(violations),
+                predicted=sorted(flagged), comparison=[],
+                sample_policy=dict(minimum_per_integration=MIN_EVALUATED, minimum_span_minutes=MIN_SPAN,
+                                   maximum_idle_minutes=10, required_sample_rate=1))
 
 
 def _metrics(values):
@@ -217,12 +266,18 @@ def compare(session, report, snapshot, data):
     pair = (data.method, data.path_template)
     if not any((f.change.method, f.change.path_template) == pair for f in report.breaking_findings):
         raise BusinessLimit("Select an operation with a risky change.")
-    predicted, controls = _predictions(report, snapshot, pair)
+    assessment = _assessment(report, snapshot, pair)
+    predicted = set(assessment["predicted"])
     owners = mapping(report)
     declared = set(data.comparison_accounts)
-    if declared & predicted or declared - set(owners.values()):
-        raise BusinessLimit("Comparison accounts must be distinct mapped partners outside the predicted cohort.")
-    controls |= declared
+    allowed = set(assessment["comparison_eligible"])
+    if not assessment["coverage"] and tech.analysis_status == "complete":
+        # Outside the evaluated population a reviewer must attest a separate control.
+        allowed = set(owners.values()) - predicted
+    if declared - allowed or (declared and not data.comparison_reason.strip()):
+        raise BusinessLimit("Use only fully covered partners and give a comparison reason.")
+    controls = declared
+    predicted -= controls
     mid = deployment.deployed_at
     now = datetime.now(timezone.utc)
     span = min(timedelta(minutes=data.window_minutes), now - mid)
@@ -332,6 +387,7 @@ def compare(session, report, snapshot, data):
         end=end,
         minimum_samples=data.minimum_samples,
         declared_comparison_accounts=sorted(declared),
+        comparison_reason=data.comparison_reason,
         excluded_or_unmapped=unknown,
         caveats=cautions,
         cohorts={k: summary(v) for k, v in groups.items()},
@@ -366,7 +422,8 @@ def add_release_routes(app, router, evidence, role, admin, ingestion, diff):
     @router.get(prefix, dependencies=read)
     def get(tenant_id: OpaqueId, review_id: UUID):
         business, snapshot = store.review(tenant_id, review_id)
-        predicted, controls = _predictions(business, snapshot)
+        assessment = _assessment(business, snapshot)
+        predicted = set(assessment["predicted"])
         with evidence._connection() as conn:
             rows = store._execute(
                 conn,
@@ -389,11 +446,20 @@ def add_release_routes(app, router, evidence, role, admin, ingestion, diff):
             if item["decision"] in outcomes:
                 resolved[item["customer_id"]] = item["decision"]
         labels = {account: resolved.get(account, "unresolved") for account in set(mapping(business).values())}
+        from .validation import compile_rule
+
+        supported = []
+        for finding in business.breaking_findings:
+            try:
+                supported.append(compile_rule(finding.change).change_id)
+            except BusinessLimit:
+                continue  # Only offer constraints the collector can actually execute.
         return dict(
+            supported_rule_ids=supported,
             business=business,
             **snapshot,
-            predicted=sorted(predicted),
-            comparison=sorted(controls),
+            **assessment,
+            resolved_fraction=(sum(v != "unresolved" for v in labels.values()) / len(labels) if labels else None),
             decisions=history,
             outcomes=labels,
             totals=Counter(labels.values()),
@@ -405,7 +471,7 @@ def add_release_routes(app, router, evidence, role, admin, ingestion, diff):
     @router.post(prefix + "/decisions", dependencies=write)
     def decide(tenant_id: OpaqueId, review_id: UUID, data: Decision):
         business, snapshot = store.review(tenant_id, review_id)
-        predicted, _ = _predictions(business, snapshot)
+        predicted = _assessment(business, snapshot)["predicted"]
         if data.customer_id not in mapping(business).values():
             raise BusinessNotFound
         with store._write(tenant_id) as conn:

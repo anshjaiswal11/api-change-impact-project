@@ -258,7 +258,7 @@ class BusinessStore:
         return report, self.save_report(report, source, pull)
 
     def save_report(self, report: BusinessReport, source="manual", pull=None) -> dict:
-        from .validation import revision_snapshot
+        from .validation import revision_snapshots
         tenant, report_id = report.tenant_id, str(report.report_id)
         payload = report.model_dump_json()
         if len(payload.encode()) > MAX_SNAPSHOT_BYTES:
@@ -266,7 +266,11 @@ class BusinessStore:
         header = report.model_dump_json(exclude={"customers", "breaking_findings", "unlinked_evidence_consumers"})
         now = utc_timestamp(report.calculated_at)
         with self._write(tenant) as connection:
-            snapshot = {"source": source, "pull": pull, "validation": revision_snapshot(self, connection, report)}
+            samples = revision_snapshots(self, connection, report)
+            rejection = self._execute(connection,
+                "SELECT rejected_at FROM capture_interruptions WHERE tenant_id=?", (tenant,)).fetchone()
+            snapshot = {"last_quota_rejection":rejection[0] if rejection else None, "source": source, "pull": pull, "validation": samples[0] if samples else None,
+                        "other_validations": samples[1:]}
             encoded = json.dumps(snapshot)
             if len(encoded) > MAX_SNAPSHOT_BYTES:
                 raise BusinessLimit("Validation snapshot exceeds the synchronous export limit.")

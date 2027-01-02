@@ -46,6 +46,10 @@ def add_business_routes(
     Credentials = Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]
 
     def role(tenant_id: OpaqueId, credentials: Credentials, request: Request):
+        if credentials is None:
+            browser_role = app.state.workspace_role(request,tenant_id,"tenant")
+            if browser_role:
+                return browser_role
         supplied = credentials.credentials.encode() if credentials else b""
         if _BUSINESS_TOKEN.fullmatch(supplied):
             authorized = store.role_for(tenant_id, hashlib.sha256(supplied).hexdigest())
@@ -205,5 +209,5 @@ def add_business_routes(
     add_lifecycle_routes(router, evidence, diff, role, admin)
     add_connections(router, store, admin)
     add_github_routes(app, router, store, admin, diff)
-    add_runtime_routes(router, evidence, role, admin, runtime_adapters)
+    app.state.runtime_tasks = add_runtime_routes(router, evidence, role, admin, runtime_adapters)
     app.include_router(router)

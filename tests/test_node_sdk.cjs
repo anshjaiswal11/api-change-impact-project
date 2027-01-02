@@ -171,3 +171,54 @@ test('local reviewed checks deduplicate overlapping failures and never export va
   }
   assert.doesNotMatch(JSON.stringify(events),/private-field|x-version/);
 });
+
+test('ten JSON calls count once across the SDK and standalone Express kit',async t=>{
+  const {config,events,attempts}=await sink(t);
+  const express=load('express5'), app=express();
+  const kit=load('./apiImpact.js');
+  const saved={...process.env};
+  t.after(()=>{process.env=saved;});
+  Object.assign(process.env,{API_IMPACT_SERVICE_ID:config.serviceId,API_IMPACT_INGEST_TOKEN:config.ingestToken,
+    API_IMPACT_IDENTITY_KEY:'private-test-identity-key'});
+  let reads=0;
+  const fields={method:'POST',path:'/orders',requestFields:['/carrier'],responseFields:['/tracking_code']};
+  const agent=monitor(app,{...config,consumerId:()=>{reads++;return 'trusted';},fields});
+  app.use(express.json());
+  const runtime=kit.observeRuntime({...config,...fields});
+  app.post('/orders',runtime,kit.observeInteractionJson({...config,...fields,accountId:()=> 'trusted'}),
+    (req,res)=>res.json({tracking_code:'private-reply'}));
+  const host=await server(t,app);
+  for(let i=0;i<10;i++)assert.equal((await fetch(host+'/orders',{method:'POST',
+    headers:{'Content-Type':'application/json'},body:'{"carrier":"private-carrier"}'})).status,200);
+  await runtime.close();await agent.close();
+  assert.equal(reads,10);
+  assert.equal(events.length,20);
+  assert.equal(events.filter(e=>e.kind==='interaction_seen'&&e.request_fields[0].path==='/carrier'&&
+    e.response_fields[0].path==='/tracking_code').length,10);
+  assert.equal(events.filter(e=>e.duration_ms!==undefined).length,10);
+  assert.ok(events.every(e=>e.consumer_id==='trusted'));
+  assert.doesNotMatch(attempts.join(''),/private-reply|private-carrier/);
+});
+
+test('honor a long Retry-After without sending subsequent batches early', async t=>{
+  let hits=0;
+  const impactUrl=await server(t,(req,res)=>{
+    hits++;
+    req.resume();
+    res.writeHead(429,{'Retry-After':'90'}).end();
+  });
+  const express=load('express5'),app=express();
+  const config={impactUrl,serviceId:'orders',ingestToken:'private-test-credential'};
+  assert.throws(()=>monitor(app,{...config,flushIntervalMs:0}));
+  const agent=monitor(app,{...config,flushIntervalMs:60000});
+  app.get('/orders',(req,res)=>res.json({}));
+  const host=await server(t,app);
+  for(let i=0;i<2;i++){
+    await fetch(host+'/orders');
+    await agent.flush();
+  }
+  assert.equal(hits,1);
+  assert.ok(agent.stats().retryAt>Date.now());
+  assert.equal(agent.stats().dropped,2);
+  await agent.close();
+});
