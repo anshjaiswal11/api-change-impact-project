@@ -324,9 +324,9 @@ def _gaps(raw: dict, baseline: dict, candidate: dict) -> set[str]:
         # Match both the actual reference and the entire operation delta.
         if not node:
             return
-        ref = before.get("$ref")
+        ref = before.get("$ref") if isinstance(before, dict) else None
         prefix = "#/components/schemas/"
-        if ref and ref == after.get("$ref") and ref.startswith(prefix):
+        if ref and isinstance(after, dict) and ref == after.get("$ref") and ref.startswith(prefix):
             name = ref[len(prefix):]
             if name in modified and modified[name] == node:
                 covered.add(name)
@@ -380,7 +380,9 @@ def _gaps(raw: dict, baseline: dict, candidate: dict) -> set[str]:
                     previous.get("requestBody", {}), current.get("requestBody", {}))
             check(op.get("responses", {}), ("added", "deleted", "modified"), where + " responses")
             for status, response in op.get("responses", {}).get("modified", {}).items():
-                check(response, ("content",), where + " response " + status)
+                # Response descriptions are documentation, independent of the
+                # status, content and schema changes that affect an integration.
+                check(response, ("content", "description"), where + " response " + status)
                 content(response.get("content", {}), where + " response " + status,
                         previous.get("responses", {}).get(status, {}), current.get("responses", {}).get(status, {}))
     for name in modified.keys() - covered:
@@ -400,6 +402,27 @@ def operations(document: dict) -> list:
     return routes
 
 
+def _contract_without_descriptions(document: dict) -> dict:
+    """Ignore only documented metadata at its actual OpenAPI location."""
+    result = {k: v for k, v in document.items() if k != "info"}
+    paths = result["paths"] = {}
+    for path, item in document["paths"].items():
+        if not path.startswith("/") or not isinstance(item, dict):
+            paths[path] = item
+            continue
+        paths[path] = item.copy()
+        for key, op in item.items():
+            if key.upper() not in _METHODS or not isinstance(op, dict) or not isinstance(op.get("responses"), dict):
+                continue
+            responses = {
+                code: {k: v for k, v in response.items() if k != "description"}
+                if isinstance(response, dict) and not code.startswith("x-") else response
+                for code, response in op["responses"].items()
+            }
+            paths[path][key] = dict(op, responses=responses)
+    return result
+
+
 def normalize(diff: dict, baseline: dict, candidate: dict, *, rules=None, gaps=None) -> list[NormalizedChange]:
     changes: dict[str, NormalizedChange] = {}
     try:
@@ -410,8 +433,9 @@ def normalize(diff: dict, baseline: dict, candidate: dict, *, rules=None, gaps=N
         links = {}
         issues = _gaps(diff, baseline, candidate)
         _merge_rules(changes, diff, links, issues)
-        if not changes and baseline != candidate and any(baseline.get(k) != candidate.get(k)
-                                                        for k in baseline.keys() | candidate.keys() if k != "info"):
+        if not changes and baseline != candidate and (
+            _contract_without_descriptions(baseline) != _contract_without_descriptions(candidate)
+        ):
             issues.add("Documents differ beyond normalized coverage.")
         if gaps is not None:
             gaps.extend(sorted(issues)[:100])

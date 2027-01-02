@@ -219,3 +219,23 @@ def test_reusable_schema_deltas_require_matching_operation_and_reference(analyze
     gaps.clear()
     normalize(raw, before, after, gaps=gaps)
     assert any("Status" in g for g in gaps)
+
+
+def test_response_description_does_not_obscure_wire_changes(analyzer):
+    before = contract({"/orders": {"get": operation({"type": "object", "properties": {
+        "description": {"type": "string"}, "estimated_date": {"type": "string"}
+    }})}})
+    after = deepcopy(before)
+    result = after["paths"]["/orders"]["get"]["responses"]["200"]
+    result["description"] = "Updated documentation"
+    gaps = []
+    raw, _, _ = analyzer.structured_diff(before, after, validate=True)
+    assert not normalize(raw, before, after, gaps=gaps)
+    assert not gaps
+    del result["content"]["application/json"]["schema"]["properties"]["description"]
+    raw, _, _ = analyzer.structured_diff(before, after, validate=True)
+    finding, = normalize(raw, before, after, gaps=gaps)
+    assert finding.field_path == "/description" and finding.breaking and not gaps
+    raw["paths"]["modified"]["/orders"]["operations"]["modified"]["GET"]["responses"]["modified"]["200"]["headers"] = {}
+    normalize(raw, before, after, gaps=gaps)
+    assert any("unsupported headers" in g for g in gaps)
